@@ -19,3 +19,9 @@ CLAUDE.md
 .claude
 AGENTS.md
 .zed
+
+# Matt workspace: track only the root agent instructions.
+!/AGENTS.md
+
+# Keep the local draft directory, ignore its contents.
+!/.matt/scratch.local/
