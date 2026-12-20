@@ -38,8 +38,6 @@ struct ScriptWorkerResponse {
 
 pub async fn use_script(script: String, config: Mapping, name: String) -> Result<(Mapping, Vec<(String, String)>)> {
     let handle = tokio::task::spawn_blocking(move || {
-        // libtest owns main and rejects --internal-script-worker. Run the same
-        // interpreter for the in-tree fixtures without launching the app.
         if cfg!(test) {
             use_script_sync(script, &config, &name)
         } else {
