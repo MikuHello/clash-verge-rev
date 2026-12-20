@@ -50,9 +50,7 @@ pnpm test
 pnpm build
 ```
 
-日常开发可用 `pnpm dev:sidecar` 以无特权 Sidecar 模式启动。开发版与正式版共用同一个系统服务。`pnpm dev:service` 默认会在安装前停止。确认要安装或替换系统服务时，运行 `pnpm dev:service --replace-system-service`，该操作可能请求管理员权限并影响已安装的正式版。
-
-若应用安装目录受系统保护（例如 Windows 的 Program Files 或 Linux 的 /usr/bin），单独更新内核可能因无写入权限而失败。此时请通过对应平台的正式安装包升级，保留安装目录的权限设置。
+`pnpm dev` 会保留开发通道原有的服务状态。使用 `pnpm dev:service` 可安装或更新隔离的开发服务，使用 `pnpm dev:sidecar` 可强制以无特权 Sidecar 模式启动。
 
 ## 许可证
 

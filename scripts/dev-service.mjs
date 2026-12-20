@@ -79,7 +79,6 @@ export async function ensureDevelopmentService({
     `verge-mihomo-${host}${suffix}`,
   )
   await access(path)
-  // v2.8.2 shares the system registration with release builds.
   console.warn(
     'Service mode uses the system Clash Verge service and may request authorization to replace it.',
   )
