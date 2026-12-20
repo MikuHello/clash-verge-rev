@@ -194,6 +194,7 @@ mod app_init {
             cmd::save_profile_file,
             cmd::script_validate_notice,
             cmd::validate_script_file,
+            cmd::subscription_sync,
             cmd::backup_includes_profiles,
             cmd::preview_backup,
             cmd::create_local_backup,

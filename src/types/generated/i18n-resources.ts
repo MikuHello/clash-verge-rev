@@ -1090,6 +1090,32 @@ export interface TranslationResources {
           }
           title: string
         }
+        subscriptionSync: {
+          choose: string
+          confirm: string
+          conflict: string
+          connect: string
+          decrypt: string
+          description: string
+          incomplete: string
+          later: string
+          local: string
+          missing: string
+          offline: string
+          partial: string
+          password: string
+          pull: string
+          push: string
+          remove: string
+          removeInfo: string
+          storage: string
+          synced: string
+          title: string
+          token: string
+          unbound: string
+          verify: string
+          waiting: string
+        }
         sysproxy: {
           actions: {
             editPac: string

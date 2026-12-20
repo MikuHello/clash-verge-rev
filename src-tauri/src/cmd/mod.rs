@@ -166,6 +166,13 @@ impl<T, E: std::fmt::Display> WithErrorCode<T> for Result<T, E> {
     }
 }
 
+#[tauri::command]
+pub(crate) async fn subscription_sync(
+    action: crate::feat::subscription_sync::Action,
+) -> crate::feat::subscription_sync::Status {
+    crate::feat::subscription_sync::dispatch(action).await
+}
+
 #[cfg(test)]
 mod tests {
     use anyhow::Context as _;
