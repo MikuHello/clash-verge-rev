@@ -221,7 +221,7 @@ impl Sync {
                 State::Waiting
             });
         }
-        let (mut local, hash) = {
+        let (local, hash) = {
             let _profile = PROFILE_WRITE_LOCK.lock().await;
             self.capture().await?
         };
@@ -235,51 +235,14 @@ impl Sync {
                 State::Waiting
             });
         }
-        let store = CredentialStore::new(&self.root).map_err(|_| State::Storage)?;
         let client = gist::client()?;
-        let (token, password, id, stored) = match action {
-            Action::Bind { token, password, id } => (token, Some(password), id, None),
-            _ => {
-                let stored = store.load().map_err(|_| State::Storage)?;
-                (stored.token().to_owned(), None, None, Some(stored))
-            }
-        };
-        let api = gist::GitHub {
-            client: &client,
-            api: &self.api,
-            token: &token,
-        };
-        let target = binding.target(&api, id, choices).await?;
-        let remote = match target {
-            Some(id) => Some(api.read(&id).await?),
-            None => None,
-        };
-        let auth = password.is_some();
-        let (credentials, cloud) = tokio::task::spawn_blocking(move || {
-            let cipher = remote.as_ref().map(|r| r.body.as_str());
-            let credentials = match stored {
-                Some(stored) => stored,
-                None => SyncCredentials::derive(&token, password.as_deref().ok_or(State::Token)?, cipher)
-                    .map_err(|_| State::Decrypt)?,
-            };
-            let cloud = cipher
-                .map(|s| credentials.open(s))
-                .transpose()
-                .map_err(|_| State::Decrypt)?;
-            Ok((credentials, cloud.zip(remote)))
-        })
-        .await
-        .map_err(|_| State::Local)??;
+        let (credentials, cloud) = self.read_cloud(&mut binding, action, choices, &client).await?;
+        let base = binding.baseline.as_deref();
         let api = gist::GitHub {
             client: &client,
             api: &self.api,
             token: credentials.token(),
         };
-        if auth {
-            store.save(&credentials).map_err(|_| State::Storage)?;
-            binding.id = cloud.as_ref().map(|(_, remote)| remote.id.clone());
-            self.save(&binding)?;
-        }
         let mut next = hash.clone();
         let mut state = State::Synced;
         let remote = match cloud {
@@ -333,29 +296,8 @@ impl Sync {
                 } else if (confirm && !pull)
                     || (automatic && base.map_or_else(|| snapshot.is_empty(), |base| base == cloud_hash))
                 {
-                    local.parent = Some(remote.version.clone());
-                    let cipher = credentials.seal(&local).map_err(|_| State::Local)?;
-                    let head = api.read(&remote.id).await?;
-                    if head.version != remote.version || head.body != remote.body {
-                        credentials.open(&head.body).map_err(|_| State::Decrypt)?;
-                        binding.conflict = Some(Conflict {
-                            local: hash,
-                            version: head.version,
-                        });
-                        self.save(&binding)?;
-                        return Ok(State::Conflict);
-                    }
-                    let written = api.update(&head, &cipher).await?;
-                    if written.previous.as_ref() != Some(&head.version) {
-                        // Leave the old baseline intact. Both ciphertexts remain in Gist history.
-                        binding.conflict = Some(Conflict {
-                            local: hash,
-                            version: written.version,
-                        });
-                        self.save(&binding)?;
-                        return Ok(State::Conflict);
-                    }
-                    written
+                    self.upload(&mut binding, &api, &credentials, remote, local, hash)
+                        .await?
                 } else {
                     binding.conflict = Some(Conflict {
                         local: hash,
@@ -374,6 +316,89 @@ impl Sync {
             conflict: None,
         })?;
         Ok(state)
+    }
+
+    async fn read_cloud(
+        &self,
+        binding: &mut Binding,
+        action: Action,
+        choices: &mut Vec<String>,
+        client: &reqwest::Client,
+    ) -> Result<(SyncCredentials, Option<(SubscriptionSnapshot, gist::Snapshot)>)> {
+        let store = CredentialStore::new(&self.root).map_err(|_| State::Storage)?;
+        let (token, password, id, stored) = match action {
+            Action::Bind { token, password, id } => (token, Some(password), id, None),
+            _ => {
+                let stored = store.load().map_err(|_| State::Storage)?;
+                (stored.token().to_owned(), None, None, Some(stored))
+            }
+        };
+        let api = gist::GitHub {
+            client,
+            api: &self.api,
+            token: &token,
+        };
+        let target = binding.target(&api, id, choices).await?;
+        let remote = match target {
+            Some(id) => Some(api.read(&id).await?),
+            None => None,
+        };
+        let auth = password.is_some();
+        let (credentials, cloud) = tokio::task::spawn_blocking(move || {
+            let cipher = remote.as_ref().map(|r| r.body.as_str());
+            let credentials = match stored {
+                Some(stored) => stored,
+                None => SyncCredentials::derive(&token, password.as_deref().ok_or(State::Token)?, cipher)
+                    .map_err(|_| State::Decrypt)?,
+            };
+            let cloud = cipher
+                .map(|s| credentials.open(s))
+                .transpose()
+                .map_err(|_| State::Decrypt)?;
+            Ok((credentials, cloud.zip(remote)))
+        })
+        .await
+        .map_err(|_| State::Local)??;
+        if auth {
+            store.save(&credentials).map_err(|_| State::Storage)?;
+            binding.id = cloud.as_ref().map(|(_, remote)| remote.id.clone());
+            self.save(binding)?;
+        }
+        Ok((credentials, cloud))
+    }
+
+    async fn upload(
+        &self,
+        binding: &mut Binding,
+        api: &gist::GitHub<'_>,
+        credentials: &SyncCredentials,
+        remote: gist::Snapshot,
+        mut local: SubscriptionSnapshot,
+        hash: String,
+    ) -> Result<gist::Snapshot> {
+        local.parent = Some(remote.version.clone());
+        let cipher = credentials.seal(&local).map_err(|_| State::Local)?;
+        let head = api.read(&remote.id).await?;
+        if head.version != remote.version || head.body != remote.body {
+            credentials.open(&head.body).map_err(|_| State::Decrypt)?;
+            binding.conflict = Some(Conflict {
+                local: hash,
+                version: head.version,
+            });
+            self.save(binding)?;
+            return Err(State::Conflict);
+        }
+        let written = api.update(&head, &cipher).await?;
+        if written.previous.as_ref() != Some(&head.version) {
+            // Leave the old baseline intact. Both ciphertexts remain in Gist history.
+            binding.conflict = Some(Conflict {
+                local: hash,
+                version: written.version,
+            });
+            self.save(binding)?;
+            return Err(State::Conflict);
+        }
+        Ok(written)
     }
 
     async fn restore(&self, snapshot: &SubscriptionSnapshot) -> Result<State> {
