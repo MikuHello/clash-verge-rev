@@ -133,6 +133,7 @@ mod app_init {
             cmd::get_network_interfaces,
             cmd::get_system_hostname,
             cmd::restart_app,
+            cmd::check_app_update,
             cmd::start_core,
             cmd::stop_core,
             cmd::restart_core,

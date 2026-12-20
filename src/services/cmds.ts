@@ -1,10 +1,13 @@
 import { invoke } from '@tauri-apps/api/core'
 import dayjs from 'dayjs'
 
-import type { CommandFailure } from '@/services/notice-service'
 import { showNotice } from '@/services/notice-service'
 import type { ProxyViewV1 } from '@/types/proxy-view'
 import { debugLog } from '@/utils/debug'
+
+export async function checkAppUpdate() {
+  return invoke<boolean>('check_app_update')
+}
 
 export async function copyClashEnv() {
   return invoke<void>('copy_clash_env')
