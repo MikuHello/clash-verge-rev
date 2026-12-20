@@ -1148,6 +1148,7 @@ dependencies = [
  "reqwest 0.13.4",
  "reqwest_dav",
  "rfd",
+ "ring",
  "runas",
  "rustls",
  "scopeguard",
