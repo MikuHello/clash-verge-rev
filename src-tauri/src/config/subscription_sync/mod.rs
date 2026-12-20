@@ -48,6 +48,9 @@ enum Source {
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SubscriptionSnapshot {
+    /// Expected Gist predecessor, authenticated but excluded from the portable fingerprint.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) parent: Option<String>,
     version: u8,
     subscriptions: Vec<Subscription>,
     merge: Option<String>,
@@ -185,6 +188,7 @@ impl SubscriptionSnapshot {
         }
         let snapshot = Self {
             version: 1,
+            parent: None,
             subscriptions,
             merge: global("Merge", "merge", tmpl::ITEM_MERGE)?,
             script: global("Script", "script", tmpl::ITEM_SCRIPT)?,

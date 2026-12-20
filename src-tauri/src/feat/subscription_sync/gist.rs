@@ -47,6 +47,7 @@ struct File {
 pub(super) struct Snapshot {
     pub id: String,
     pub version: String,
+    pub previous: Option<String>,
     pub body: String,
     parts: usize,
 }
@@ -119,9 +120,8 @@ impl GitHub<'_> {
         if gist.truncated {
             return Err(State::Incomplete);
         }
-        let version = gist
-            .history
-            .into_iter()
+        let mut history = gist.history.into_iter();
+        let version = history
             .next()
             .filter(|r| !r.version.is_empty())
             .ok_or(State::Incomplete)?
@@ -144,6 +144,7 @@ impl GitHub<'_> {
         }
         Ok(Snapshot {
             version,
+            previous: history.next().map(|revision| revision.version),
             body,
             id: gist.id,
             parts,

@@ -15,6 +15,7 @@ struct Cloud {
     gists: Vec<Value>,
     writes: Vec<Value>,
     race: bool,
+    delayed_reads: Vec<Value>,
     unauthorized: bool,
     fail_page: bool,
     reads: usize,
@@ -51,6 +52,7 @@ async fn github() -> Result<(String, Arc<Mutex<Cloud>>)> {
                     "GET" if list && cloud.fail_page => Value::Null,
                     "GET" if list && cloud.gists.len() > 1 => json!(&cloud.gists[1..]),
                     "GET" if path.as_str() == "/gists" => json!(cloud.gists),
+                    "GET" if !cloud.delayed_reads.is_empty() => cloud.delayed_reads.pop().unwrap(),
                     "GET" => cloud
                         .gists
                         .iter()
@@ -69,6 +71,12 @@ async fn github() -> Result<(String, Arc<Mutex<Cloud>>)> {
                         gist["id"] = json!(id);
                         gist["public"] = json!(false);
                         gist["history"] = json!([{"version":cloud.writes.len().to_string()}]);
+                        if let Some(previous) = cloud.gists.iter().find(|g| g["id"] == id) {
+                            gist["history"]
+                                .as_array_mut()
+                                .unwrap()
+                                .extend(previous["history"].as_array().unwrap().iter().cloned());
+                        }
                         cloud.gists.retain(|g| g["id"] != id);
                         cloud.gists.push(gist);
                         json!({"id":id})
@@ -481,5 +489,35 @@ async fn restoring_settings_skips_only_the_immediate_restart() -> Result<()> {
         State::Synced
     );
     assert_eq!(server.lock().unwrap().writes.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn overlapping_writes_preserve_both_devices_until_explicit_resolution() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (url, server) = github().await?;
+    let a = device(&temp.path().join("a"), &url)?;
+    let b = device(&temp.path().join("b"), &url)?;
+    edit(&a, "custom: base")?;
+    assert_eq!(a.execute(bind()).await.state, State::Synced);
+    assert_eq!(b.execute(bind()).await.state, State::Synced);
+    let base = server.lock().unwrap().gists[0].clone();
+    edit(&a, "custom: first")?;
+    edit(&b, "custom: second")?;
+    assert_eq!(a.execute(Action::Changed).await.state, State::Synced);
+    // Both B reads finished before A wrote. B's PATCH lands just after A verified its write.
+    server.lock().unwrap().delayed_reads = vec![base.clone(), base];
+    assert_eq!(b.execute(Action::Changed).await.state, State::Conflict);
+    let a = Sync::isolated(&a.root, &url);
+    let b = Sync::isolated(&b.root, &url);
+    assert_eq!(a.execute(Action::Startup).await.state, State::Conflict);
+    assert_eq!(b.execute(Action::Startup).await.state, State::Conflict);
+    assert_eq!(read_merge(&a)?, "custom: first");
+    assert_eq!(read_merge(&b)?, "custom: second");
+    assert_eq!(server.lock().unwrap().writes.len(), 3);
+    assert_eq!(a.execute(Action::Push).await.state, State::Synced);
+    assert_eq!(b.execute(Action::Startup).await.state, State::Conflict);
+    assert_eq!(b.execute(Action::Pull).await.state, State::Synced);
+    assert_eq!(read_merge(&b)?, "custom: first");
     Ok(())
 }
