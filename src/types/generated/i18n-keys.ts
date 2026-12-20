@@ -146,6 +146,8 @@ export const translationKeys = [
   'profiles.page.feedback.errors.createFailed',
   'profiles.page.feedback.errors.deleteFailed',
   'profiles.page.feedback.errors.enhanceFailed',
+  'profiles.page.feedback.errors.downloadFailed',
+  'profiles.page.feedback.errors.tooLarge',
   'profiles.page.feedback.errors.importFailed',
   'profiles.page.feedback.errors.openFailed',
   'profiles.page.feedback.errors.readFailed',

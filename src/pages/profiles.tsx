@@ -61,7 +61,7 @@ import {
   reorderProfile,
   updateProfile,
 } from '@/services/cmds'
-import { errorDetail, showNotice } from '@/services/notice-service'
+import { errorDetail, failureCode, showNotice } from '@/services/notice-service'
 import {
   fetchCacheData,
   revalidateQueries,
@@ -287,7 +287,10 @@ const ProfilePage = () => {
       console.warn('[订阅导入] 首次导入失败:', initialErr)
 
       const initialDetail = errorDetail(initialErr)
-      if (initialDetail.toLowerCase().includes('legacy tls')) {
+      if (
+        failureCode(initialErr) === 'PROFILE_TOO_LARGE' ||
+        initialDetail.toLowerCase().includes('legacy tls')
+      ) {
         showNotice.error(initialErr)
         return
       }

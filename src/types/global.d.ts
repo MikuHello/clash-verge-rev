@@ -218,6 +218,7 @@ interface IClashInfo {
 }
 
 interface IProfileItem {
+  download_failure?: 'too_large' | 'unavailable'
   uid: string
   type?: 'local' | 'remote' | 'merge' | 'script'
   name?: string

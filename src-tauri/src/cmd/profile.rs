@@ -1,7 +1,7 @@
 use super::{CmdResult, StringifyErr as _, WithErrorCode as _, coded_error};
 use crate::cmd::validate::{ValidationNoticeTarget, handle_validation_notice};
 use crate::config::profiles;
-use crate::utils::window_manager::WindowManager;
+use crate::utils::{network::SubscriptionTooLarge, window_manager::WindowManager};
 use crate::{
     config::{
         Config, IProfiles, PrfItem, PrfOption,
@@ -74,6 +74,9 @@ pub async fn import_profile(url: std::string::String, option: Option<PrfOption>)
         }
         Err(e) => {
             logging!(error, Type::Cmd, "[导入订阅] 下载失败: {}", e);
+            if e.is::<SubscriptionTooLarge>() {
+                return Err(coded_error("PROFILE_TOO_LARGE", e));
+            }
             return Err(coded_error("PROFILE_IMPORT_FAILED", profile_import_error(&e)));
         }
     };
@@ -124,6 +127,7 @@ pub async fn create_profile(item: PrfItem, file_data: Option<String>) -> CmdResu
             }
             Ok(())
         }
+        Err(err) if err.is::<SubscriptionTooLarge>() => Err(coded_error("PROFILE_TOO_LARGE", err)),
         Err(err) => Err(coded_error("PROFILE_CREATE_FAILED", err)),
     }
 }

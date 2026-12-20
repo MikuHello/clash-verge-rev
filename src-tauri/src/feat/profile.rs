@@ -2,9 +2,12 @@ use crate::{
     cmd,
     config::{Config, PrfItem, PrfOption, profiles::profiles_update_item_safe},
     core::{CoreManager, handle, tray, validate::ValidationOutcome},
-    utils::help::{mask_err, mask_url},
+    utils::{
+        help::mask_err,
+        network::{ProxyType, SubscriptionTooLarge},
+    },
 };
-use anyhow::{Result, bail};
+use anyhow::{Context as _, Result, bail};
 use clash_verge_logging::{Type, logging, logging_error};
 use smartstring::alias::String;
 
@@ -79,133 +82,67 @@ pub async fn switch_proxy_node(group_name: &str, proxy_name: &str) {
     }
 }
 
-async fn should_update_profile(uid: &String, ignore_auto_update: bool) -> Result<Option<(String, Option<PrfOption>)>> {
-    let profiles = Config::profiles().await;
-    let profiles = profiles.latest_arc();
-    let item = profiles.get_item(uid)?;
-    let is_remote = item.itype.as_ref().is_some_and(|s| s == "remote");
-
-    if !is_remote {
-        logging!(info, Type::Config, "[订阅更新] {uid} 不是远程订阅，跳过更新");
-        Ok(None)
-    } else if item.url.is_none() {
-        logging!(warn, Type::Config, "Warning: [订阅更新] {uid} 缺少URL，无法更新");
-        bail!("failed to get the profile item url");
-    } else if !ignore_auto_update && !item.option.as_ref().and_then(|o| o.allow_auto_update).unwrap_or(false) {
-        logging!(info, Type::Config, "[订阅更新] {} 禁止自动更新，跳过更新", uid);
-        Ok(None)
-    } else {
-        logging!(
-            info,
-            Type::Config,
-            "[订阅更新] {} 是远程订阅，URL: {}",
-            uid,
-            mask_url(
-                item.url
-                    .as_ref()
-                    .ok_or_else(|| anyhow::anyhow!("Profile URL is None"))?
-            )
-        );
-        Ok(Some((
-            item.url.clone().ok_or_else(|| anyhow::anyhow!("Profile URL is None"))?,
-            item.option.clone(),
-        )))
-    }
-}
-
-async fn perform_profile_update(
-    uid: &String,
-    url: &String,
-    opt: Option<&PrfOption>,
+/// Return whether a fallback route was used. Read the network outside the write lock.
+pub(crate) async fn refresh_subscription(
+    profiles: &clash_verge_draft::Draft<crate::config::IProfiles>,
+    root: &std::path::Path,
+    uid: &str,
     option: Option<&PrfOption>,
-    is_mannual_trigger: bool,
-) -> Result<()> {
-    logging!(info, Type::Config, "[订阅更新] 开始下载新的订阅内容");
-    let mut merged_opt = PrfOption::merge(opt, option);
-    let profiles = Config::profiles().await;
-    let profiles_arc = profiles.latest_arc();
-    let profile_name = profiles_arc
-        .get_item(uid)
-        .ok()
-        .and_then(|item| item.name.clone())
-        .unwrap_or_else(|| String::from("UnKnown Profile"));
-
-    match PrfItem::from_url(url, None, None, merged_opt.as_ref()).await {
-        Ok(mut item) => {
-            logging!(info, Type::Config, "[订阅更新] 更新订阅配置成功");
-            profiles_update_item_safe(uid, &mut item).await?;
-            return Ok(());
+) -> Result<bool> {
+    let original = profiles.latest_arc().get_item(uid)?.clone();
+    let url = original.url.as_deref().context("Missing subscription URL")?;
+    let mut request = PrfOption::merge(original.option.as_ref(), option).unwrap_or_default();
+    for route in [None, Some(ProxyType::Localhost), Some(ProxyType::System)] {
+        if let Some(proxy) = route {
+            request.self_proxy = Some(matches!(proxy, ProxyType::Localhost));
+            request.with_proxy = Some(matches!(proxy, ProxyType::System));
         }
-        Err(err) => {
-            logging!(
+        match PrfItem::download(url, None, None, Some(&request)).await {
+            Ok(item) => {
+                profiles_update_item_safe(profiles, root, &original, item).await?;
+                return Ok(route.is_some());
+            }
+            Err(err) if err.is::<SubscriptionTooLarge>() || matches!(route, Some(ProxyType::System)) => {
+                return Err(err);
+            }
+            Err(err) => logging!(
                 warn,
                 Type::Config,
-                "Warning: [订阅更新] 正常更新失败: {}，尝试使用Clash代理更新",
+                "[订阅更新] {}，尝试其他代理",
                 mask_err(&err.to_string())
-            );
+            ),
         }
     }
-
-    merged_opt.get_or_insert_with(PrfOption::default).self_proxy = Some(true);
-    merged_opt.get_or_insert_with(PrfOption::default).with_proxy = Some(false);
-
-    match PrfItem::from_url(url, None, None, merged_opt.as_ref()).await {
-        Ok(mut item) => {
-            logging!(info, Type::Config, "[订阅更新] 使用 Clash代理 更新订阅配置成功");
-            profiles_update_item_safe(uid, &mut item).await?;
-            handle::Handle::notice_message("update_with_clash_proxy", profile_name);
-            return Ok(());
-        }
-        Err(err) => {
-            logging!(
-                warn,
-                Type::Config,
-                "Warning: [订阅更新] Clash代理更新失败: {}，尝试使用系统代理更新",
-                mask_err(&err.to_string())
-            );
-        }
-    }
-
-    merged_opt.get_or_insert_with(PrfOption::default).self_proxy = Some(false);
-    merged_opt.get_or_insert_with(PrfOption::default).with_proxy = Some(true);
-
-    let last_err = match PrfItem::from_url(url, None, None, merged_opt.as_ref()).await {
-        Ok(mut item) => {
-            logging!(info, Type::Config, "[订阅更新] 使用 系统代理 更新订阅配置成功");
-            profiles_update_item_safe(uid, &mut item).await?;
-            handle::Handle::notice_message("update_with_clash_proxy", profile_name);
-            return Ok(());
-        }
-        Err(err) => {
-            logging!(
-                warn,
-                Type::Config,
-                "Warning: [订阅更新] 系统代理更新失败: {}，所有重试均已失败",
-                mask_err(&err.to_string())
-            );
-            err
-        }
-    };
-
-    let last_err = mask_err(&last_err.to_string());
-    if is_mannual_trigger {
-        handle::Handle::notice_message("update_failed_even_with_clash", format!("{profile_name} - {last_err}"));
-    }
-    bail!(last_err)
+    bail!("No route available")
 }
 
 pub async fn update_profile(uid: &String, option: Option<&PrfOption>, is_mannual_trigger: bool) -> Result<()> {
-    logging!(info, Type::Config, "[订阅更新] 开始更新订阅 {}", uid);
-    let url_opt = should_update_profile(uid, is_mannual_trigger).await?;
-
-    let profile_persisted = match url_opt {
-        Some((url, opt)) => {
-            perform_profile_update(uid, &url, opt.as_ref(), option, is_mannual_trigger).await?;
-            true
-        }
-        None => false,
-    };
     let profiles = Config::profiles().await;
+    let original = profiles.latest_arc();
+    let item = original.get_item(uid)?;
+    let is_remote = item.itype.as_deref() == Some("remote");
+    let auto =
+        item.download_failure.is_none() && item.option.as_ref().and_then(|o| o.allow_auto_update).unwrap_or(false);
+    let profile_persisted = is_remote && (is_mannual_trigger || auto);
+    if profile_persisted {
+        let profile_name = item.name.clone().unwrap_or_else(|| uid.clone());
+        match refresh_subscription(&profiles, &crate::utils::dirs::app_home_dir()?, uid, option).await {
+            Ok(true) => handle::Handle::notice_message("update_with_clash_proxy", profile_name),
+            Ok(false) => {}
+            Err(err) => {
+                let message = mask_err(&err.to_string());
+                if is_mannual_trigger {
+                    let event = if err.is::<SubscriptionTooLarge>() {
+                        "update_failed"
+                    } else {
+                        "update_failed_even_with_clash"
+                    };
+                    handle::Handle::notice_message(event, format!("{profile_name} - {message}"));
+                }
+                bail!(message);
+            }
+        }
+    }
     let is_current = profiles.latest_arc().current.as_ref() == Some(uid);
     let should_refresh = is_current || (!profile_persisted && is_mannual_trigger);
 

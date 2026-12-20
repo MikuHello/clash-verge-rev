@@ -391,6 +391,7 @@ export interface TranslationResources {
           errors: {
             createFailed: string
             deleteFailed: string
+            downloadFailed: string
             enhanceFailed: string
             importFailed: string
             invalidUrl: string
@@ -399,6 +400,7 @@ export interface TranslationResources {
             readFailed: string
             reorderFailed: string
             switchFailed: string
+            tooLarge: string
             updateFailed: string
           }
           notices: {
