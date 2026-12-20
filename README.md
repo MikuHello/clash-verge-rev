@@ -7,7 +7,7 @@
 
 ## 下载与安装
 
-请从当前仓库主页的 **Releases** 下载对应安装包。
+请从本仓库的 [Releases](https://github.com/ra1nyxin/clash-verge-rev/releases) 下载对应安装包。
 
 支持以下平台：
 
@@ -21,10 +21,6 @@
 | --------- | ---------------------------------- |
 | Stable    | 正式版本，适合日常使用             |
 | AutoBuild | 滚动构建版本，可能包含尚未稳定的改动 |
-
-未集成更新器的旧版需要手动覆盖安装一次带更新器的 AutoBuild。选择同一仓库、系统和架构的版本，macOS 首次安装用 DMG，Linux 保持原有 DEB 或 RPM 格式。AutoBuild 支持 Windows x64 和 ARM64。
-
-之后在设置页点击「检查更新」才会访问构建所属仓库，确认后才下载并验签。发布新版不会触发客户端联网。维护者可参考 [Autobuild 发布说明](scripts/release/README.md)。
 
 ## 功能
 
