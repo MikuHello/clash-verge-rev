@@ -6,7 +6,7 @@ program=${program/'export PATH=/usr/sbin:/usr/bin:/sbin:/bin'/'export PATH=/none
 [[ $program == *'export PATH=/nonexistent'* ]]
 
 fixture() {
-    local kind=$1 state=$2 fault=$3 version=old active=$2
+    local kind=$1 state=$2 fault=$3 version=old active=$2 fixture_startup=$4
     PATH=/nonexistent
     export PKEXEC_UID=1000
     id() { echo 1000; }
@@ -38,14 +38,19 @@ fixture() {
             show)
                 if [[ $active == absent ]]; then echo not-found
                 elif [[ "$*" == *LoadState* ]]; then echo loaded
+                elif [[ "$*" == *UnitFileState* ]]; then echo "$fixture_startup"
                 else echo "$active"; fi ;;
-            stop) active=inactive; echo "state:$active" ;;
+            stop) active=inactive; echo "state:$active:$fixture_startup" ;;
+            disable)
+                [[ $version == old || $fault != disable ]] || return 1
+                fixture_startup=disabled; echo "state:$active:$fixture_startup" ;;
             *) return 1 ;;
         esac
     }
     clash-verge-service-install() {
         active=active
-        echo "state:$active"
+        fixture_startup=enabled
+        echo "state:$active:$fixture_startup"
         [[ $version == old || $fault != service ]]
     }
     set -- "$kind" /new good /old good
@@ -53,14 +58,17 @@ fixture() {
 }
 
 for kind in deb rpm; do
-    for state in active inactive absent; do
-        for fault in none unpack service tamper; do
+    for initial in inactive:disabled active:disabled inactive:enabled active:enabled absent:none inactive:static; do
+        state=${initial%:*}
+        startup=${initial#*:}
+        for fault in none unpack service tamper disable; do
+            if [[ $fault == disable && $startup != disabled ]]; then continue; fi
             if [[ $state == absent && $fault == service ]]; then continue; fi
             set +e
-            output=$(fixture "$kind" "$state" "$fault")
+            output=$(fixture "$kind" "$state" "$fault" "$startup")
             code=$?
             set -e
-            if [[ $fault == tamper ]]; then
+            if [[ $fault == tamper || $startup == static ]]; then
                 [[ $code != 0 && -z $output ]]
                 continue
             elif [[ $fault == none ]]; then
@@ -71,7 +79,10 @@ for kind in deb rpm; do
             if [[ $state == absent ]]; then
                 [[ "$output" != *state:* ]]
             else
-                [[ "$output" == *state:"$state" ]]
+                [[ "$output" == *state:"$initial" ]] || {
+                    echo "$kind $initial $fault failed: $output" >&2
+                    exit 1
+                }
             fi
         done
     done

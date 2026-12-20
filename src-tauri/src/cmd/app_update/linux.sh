@@ -37,6 +37,8 @@ case "$load" in
     loaded)
         state=$(systemctl show --property=ActiveState --value "$unit")
         case "$state" in active|inactive) ;; *) exit 1 ;; esac
+        startup=$(systemctl show --property=UnitFileState --value "$unit")
+        case "$startup" in enabled|disabled) ;; *) exit 1 ;; esac
         gid=$(id -g "$PKEXEC_UID")
         ;;
     *) exit 1 ;;
@@ -52,6 +54,11 @@ restore_service() {
     if [[ $state == inactive ]]; then
         systemctl stop "$unit" || return 1
     fi
+    # The installer enables the unit even when it was only started manually.
+    if [[ $startup == disabled ]]; then
+        systemctl disable "$unit" || return 1
+    fi
+    [[ $(systemctl show --property=UnitFileState --value "$unit") == "$startup" ]] || return 1
     [[ $(systemctl show --property=ActiveState --value "$unit") == "$state" ]]
 }
 
