@@ -95,7 +95,7 @@ impl IProfiles {
     }
 
     pub async fn new() -> Self {
-        let path = match dirs::profiles_path() {
+        let root = match dirs::app_home_dir() {
             Ok(p) => p,
             Err(err) => {
                 logging!(error, Type::Config, "{err}");
@@ -103,7 +103,21 @@ impl IProfiles {
             }
         };
 
+        Self::load_at_startup(&root).await
+    }
+
+    pub(crate) async fn load_at_startup(root: &Path) -> Self {
+        let path = root.join(dirs::PROFILE_YAML);
+        let allow_defaults = super::subscription_sync::profiles_allowed(root);
+        if allow_defaults && matches!(path.try_exists(), Ok(false)) {
+            return Self {
+                items: Some(Vec::new()),
+                ..Self::default()
+            };
+        }
         match help::read_yaml::<Self>(&path).await {
+            // None suppresses both default template writes and orphan cleanup.
+            Ok(profiles) if profiles.items.is_none() && !allow_defaults => profiles,
             Ok(mut profiles) => {
                 let items = profiles.items.get_or_insert_with(Vec::new);
                 let mut profiles_changed = false;
@@ -129,7 +143,9 @@ impl IProfiles {
                     }
                 }
 
-                if profiles_changed && let Err(err) = profiles.save_file().await {
+                if profiles_changed
+                    && let Err(err) = help::save_yaml(&path, &profiles, Some("# Profiles Config for Clash Verge")).await
+                {
                     logging!(error, Type::Config, "无法保存已清理的 profiles.yaml: {err}");
                 }
                 profiles

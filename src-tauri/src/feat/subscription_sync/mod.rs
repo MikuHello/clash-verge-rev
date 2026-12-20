@@ -1,9 +1,9 @@
 use crate::{
     config::{
         profiles::PROFILE_WRITE_LOCK,
-        subscription_sync::{CredentialStore, SubscriptionSnapshot, SyncCredentials},
+        subscription_sync::{CredentialStore, SubscriptionSnapshot, SyncCredentials, profiles_allowed},
     },
-    core::backup::{BACKUP_LOCK, archive},
+    core::backup::BACKUP_LOCK,
 };
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write as _, path::PathBuf};
@@ -140,7 +140,7 @@ impl Sync {
             if let Some(last) = previous {
                 return last;
             }
-            let bound = !archive::profiles_allowed(&self.root);
+            let bound = !profiles_allowed(&self.root);
             return Status {
                 state: if bound { State::Waiting } else { State::Unbound },
                 choices: Vec::new(),
@@ -153,14 +153,14 @@ impl Sync {
         let result = Status {
             state,
             choices,
-            bound: !archive::profiles_allowed(&self.root),
+            bound: !profiles_allowed(&self.root),
         };
         *self.last.lock().await = Some(result.clone());
         result
     }
 
     fn load(&self) -> Result<Binding> {
-        if archive::profiles_allowed(&self.root) {
+        if profiles_allowed(&self.root) {
             return Ok(Binding::default());
         }
         let file = fs::read(self.root.join("subscription-sync/binding.json")).map_err(|_| State::Storage)?;
@@ -192,14 +192,30 @@ impl Sync {
             {
                 return Err(State::Storage);
             }
-            if !archive::profiles_allowed(&self.root) {
+            if !profiles_allowed(&self.root) {
                 return Err(State::Storage);
             }
             return Ok(State::Unbound);
         }
+        let after_restore = if matches!(action, Action::Startup) {
+            match fs::remove_file(self.root.join(crate::config::subscription_sync::RESTORE_RESTART)) {
+                Ok(()) => true,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
+                Err(_) => return Err(State::Storage),
+            }
+        } else {
+            false
+        };
         let mut binding = self.load()?;
-        if archive::profiles_allowed(&self.root) && !matches!(action, Action::Bind { .. }) {
+        if profiles_allowed(&self.root) && !matches!(action, Action::Bind { .. }) {
             return Ok(State::Unbound);
+        }
+        if after_restore {
+            return Ok(if binding.conflict.is_some() {
+                State::Conflict
+            } else {
+                State::Waiting
+            });
         }
         let (local, hash) = {
             let _profile = PROFILE_WRITE_LOCK.lock().await;
