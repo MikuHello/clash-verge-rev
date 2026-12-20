@@ -100,8 +100,6 @@ impl Staging<'_> {
 }
 
 impl SubscriptionSnapshot {
-    /// New files are unreferenced until profiles.yaml is atomically replaced. A failed
-    /// write drops the temporary files and leaves the previous list and bodies intact.
     pub(crate) fn restore(&self, root: &Path) -> Result<IProfiles> {
         let old = read_profiles(root)?;
         let items = old.items.as_deref().context("Subscription list unavailable")?;
