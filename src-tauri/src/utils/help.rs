@@ -59,6 +59,10 @@ pub async fn save_yaml<T: Serialize + Sync>(path: &Path, data: &T, prefix: Optio
         None => data_str,
     };
 
+    save_bytes(path, yaml_str.as_bytes()).await
+}
+
+pub(crate) async fn save_bytes(path: &Path, bytes: &[u8]) -> Result<()> {
     let (temporary, file) = loop {
         let temporary = path.with_extension(format!("tmp-{}-{}", std::process::id(), nanoid!()));
         match std::fs::OpenOptions::new()
@@ -84,7 +88,7 @@ pub async fn save_yaml<T: Serialize + Sync>(path: &Path, data: &T, prefix: Optio
         let _ = std::fs::remove_file(path);
     });
     let mut file = tokio::fs::File::from_std(file);
-    file.write_all(yaml_str.as_bytes())
+    file.write_all(bytes)
         .await
         .with_context(|| format!("failed to write temporary file for \"{}\"", path.display()))?;
     file.flush()

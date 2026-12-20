@@ -923,9 +923,6 @@ interface IVergeConfig {
   default_latency_timeout?: number
   enable_builtin_enhanced?: boolean
   auto_log_clean?: 0 | 1 | 2 | 3 | 4
-  enable_auto_backup_schedule?: boolean
-  auto_backup_interval_hours?: number
-  auto_backup_on_change?: boolean
   proxy_layout_column?: number
   test_list?: IVergeTestItem[]
   webdav_url?: string
@@ -935,6 +932,11 @@ interface IVergeConfig {
   enable_hover_jump_navigator?: boolean
   hover_jump_navigator_delay?: number
   enable_external_controller?: boolean
+}
+
+interface IBackupScope {
+  includesProfiles: boolean
+  restoresProfiles: boolean
 }
 
 interface IWebDavFile {
@@ -947,6 +949,7 @@ interface IWebDavFile {
 }
 
 interface ILocalBackupFile {
+  scope: IBackupScope | null
   filename: string
   path: string
   last_modified: string

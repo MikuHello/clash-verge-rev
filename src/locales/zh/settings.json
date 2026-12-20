@@ -363,17 +363,13 @@
         "confirmDelete": "确认删除此备份文件吗？",
         "confirmRestore": "确认恢复此份文件吗？"
       },
-      "auto": {
-        "title": "自动备份",
-        "scheduleLabel": "启用定时备份",
-        "scheduleHelper": "按设定频率在后台创建本地备份文件。",
-        "intervalLabel": "备份频率",
-        "changeLabel": "关键变更时自动备份",
-        "changeHelper": "全局扩展覆写配置/脚本更改后自动备份。",
-        "options": {
-          "hours": "每 {{n}} 小时",
-          "days": "每 {{n}} 天"
-        }
+      "scope": {
+        "pending": "选择恢复后核对归档内容和恢复范围",
+        "full": "归档包含应用设置和订阅（含链接和正文）",
+        "settings": "归档仅含应用设置",
+        "restoreFull": "本次将恢复应用设置和订阅",
+        "restoreSettings": "本次仅恢复应用设置，保留本机订阅",
+        "protected": "跨设备恢复订阅请使用「订阅配置同步」。"
       },
       "manual": {
         "title": "手动备份",

@@ -363,17 +363,13 @@
         "confirmDelete": "Confirm to delete this backup file?",
         "confirmRestore": "Confirm to restore this backup file?"
       },
-      "auto": {
-        "title": "Automatic backup",
-        "scheduleLabel": "Enable scheduled backup",
-        "scheduleHelper": "Create local backups in the background at the configured interval.",
-        "intervalLabel": "Backup frequency",
-        "changeLabel": "Backup on critical changes",
-        "changeHelper": "Automatically backup when Global Extend Config/Script changes.",
-        "options": {
-          "hours": "Every {{n}} hours",
-          "days": "Every {{n}} days"
-        }
+      "scope": {
+        "pending": "Select Restore to check the contents and scope.",
+        "full": "Archive includes settings and profiles, including links and contents.",
+        "settings": "Archive contains settings only.",
+        "restoreFull": "Restore settings and profiles.",
+        "restoreSettings": "Restore settings only and keep local profiles.",
+        "protected": "Use profile sync to transfer profiles between devices."
       },
       "manual": {
         "title": "Manual backup",
