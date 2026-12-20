@@ -12,6 +12,7 @@ struct Staging {
     dir: std::path::PathBuf,
     current: Option<Text>,
     unchanged: bool,
+    cached: std::collections::HashSet<Text>,
     files: Vec<NamedTempFile>,
     items: Vec<PrfItem>,
 }
@@ -87,7 +88,19 @@ impl Staging {
                 item.extra = existing.and_then(|i| i.extra);
                 item.updated = existing.and_then(|i| i.updated);
                 item.home = existing.and_then(|i| i.home.clone());
-                item.download_failure = existing.filter(|i| i.url == item.url).and_then(|i| i.download_failure);
+                if let Some(previous) = existing.filter(|i| i.url == item.url) {
+                    item.download_failure = previous.download_failure;
+                    // A cloud edit to the manifest must not refresh a locally edited source.
+                    if let Some(file) = previous.file.as_deref()
+                        && self
+                            .dir
+                            .join(file)
+                            .symlink_metadata()
+                            .is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+                    {
+                        self.cached.insert(uid.into());
+                    }
+                }
                 option.allow_auto_update = Some(false);
                 option.user_agent = user_agent.as_deref().map(Into::into);
                 option.with_proxy = *with_proxy;
@@ -113,7 +126,7 @@ impl SubscriptionSnapshot {
             for item in &mut items {
                 let Some(url) = item.url.as_deref() else { continue };
                 // A previous failed download waits for an explicit manual refresh.
-                if item.download_failure.is_some() {
+                if item.download_failure.is_some() || item.uid.as_ref().is_some_and(|id| stage.cached.contains(id)) {
                     continue;
                 }
                 match PrfItem::download(url, None, None, item.option.as_ref()).await {
@@ -158,6 +171,7 @@ impl SubscriptionSnapshot {
             unchanged: Self::capture(root)?.fingerprint()? == self.fingerprint()?,
             items: Vec::new(),
             files: Vec::new(),
+            cached: Default::default(),
         };
         if stage.unchanged {
             stage.items = items;
