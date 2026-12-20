@@ -350,7 +350,7 @@ async fn source_with_body(len: usize, declared: bool, first: &'static str) -> Re
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/sub", listener.local_addr()?);
     let requests = Arc::new(AtomicUsize::new(0));
-    let count = requests.clone();
+    let count = Arc::clone(&requests);
     let task = tokio::spawn(async move {
         while let Ok((mut socket, _)) = listener.accept().await {
             let mut request = [0; 4096];
