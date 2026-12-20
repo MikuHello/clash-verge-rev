@@ -53,3 +53,17 @@ test('only verified Stable archives can produce the bundled core', async () => {
   assert.throws(() => resolve({ ...stable, assets: [] }))
   assert.throws(() => resolve({ ...stable, tag_name: 'alpha-12345' }))
 })
+
+test('development service requires explicit consent to modify the shared system service', async () => {
+  const { prepareDevRuntime } = await import('./dev.mjs')
+  const ensureService = async () => 'local-fixture'
+  await assert.rejects(
+    prepareDevRuntime('service', { ensureService }),
+    /--replace-system-service/,
+  )
+  const optedIn = await prepareDevRuntime('service', {
+    ensureService,
+    replaceSystemService: true,
+  })
+  assert.equal(optedIn.serviceDirectory, 'local-fixture')
+})
