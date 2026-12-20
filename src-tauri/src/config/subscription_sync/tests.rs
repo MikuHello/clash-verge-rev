@@ -581,7 +581,10 @@ async fn malformed_subscription_cannot_replace_an_active_cache() -> Result<()> {
     })
     .await;
     assert!(result.is_err());
-    assert_eq!(routes, [(false, false), (true, false), (false, true)]);
+    let direct = (false, false);
+    let clash_proxy = (true, false);
+    let system_proxy = (false, true);
+    assert_eq!(routes, [direct, clash_proxy, system_proxy]);
     assert_eq!(fs::read_to_string(cache)?, REALITY);
     Ok(())
 }
