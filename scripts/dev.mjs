@@ -552,9 +552,12 @@ async function run() {
   if (process.argv[2] === '--anchor') {
     await runDevAnchor(process.argv[3])
   } else {
-    const { mode, serviceDirectory } = await prepareDevRuntime(process.argv[2], {
-      replaceSystemService: process.argv.includes('--replace-system-service'),
-    })
+    const { mode, serviceDirectory } = await prepareDevRuntime(
+      process.argv[2],
+      {
+        replaceSystemService: process.argv.includes('--replace-system-service'),
+      },
+    )
     if (serviceDirectory) {
       process.env[developmentServiceDirectoryEnvironment] = serviceDirectory
     }
