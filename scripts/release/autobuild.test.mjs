@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import {
   cpSync,
   existsSync,
@@ -13,6 +14,8 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+
+import { publish } from './publish.mjs'
 
 const cli = fileURLToPath(new URL('./autobuild.mjs', import.meta.url))
 
@@ -181,12 +184,21 @@ test('two bundles for the same architecture and format abort collection', (t) =>
   assert.throws(() => invoke('collect', target), /Expected exactly one/)
 })
 
-function stageAll(t) {
+function stageAll(t, run = '1000', version = '2.7.1', keys) {
   const buildDir = build(t, 'alice/test')
-  const { cwd, invoke } = buildDir
+  const { cwd, invoke, env } = buildDir
+  env.GITHUB_RUN_NUMBER = run
+  if (keys) {
+    env.TAURI_SIGNING_PUBLIC_KEY = keys.env.TAURI_SIGNING_PUBLIC_KEY
+    writeFileSync(join(cwd, 'test.key'), keys.read('test.key'))
+  }
   invoke('configure')
   for (const [target, files] of Object.entries(matrix)) {
-    bundle(cwd, target, files)
+    bundle(
+      cwd,
+      target,
+      files.map((file) => file.replace('2.7.1', version)),
+    )
     invoke('collect', target)
   }
   return buildDir
@@ -323,4 +335,216 @@ test('the channel and all platform entries travel in a single signed manifest', 
     'signature',
     'url',
   ])
+})
+
+const dev = 'a'.repeat(40)
+
+// A private GitHub API fixture. Only published releases supply download URLs.
+// GitHub rejects non-fast-forward ref writes and duplicate release tags.
+function github() {
+  const releases = []
+  const trees = []
+  const commits = []
+  const remote = {
+    head: null,
+    dev,
+    downloads: new Map(),
+    get latest() {
+      return commits[this.head]?.manifest
+    },
+    async fetch(input, { method, body }) {
+      const url = new URL(input)
+      const path = url.pathname.replace(/^\/repos\/alice\/test\//, '')
+      const respond = (value) => Response.json(value)
+      if (path.startsWith('git/ref/tags/'))
+        return remote.tag
+          ? respond({ object: { sha: remote.tag } })
+          : new Response(null, { status: 404 })
+      if (path === 'git/ref/heads/dev')
+        return respond({ object: { sha: remote.dev } })
+      if (path === 'git/ref/heads/autobuild-updates') {
+        return remote.head === null
+          ? new Response(null, { status: 404 })
+          : respond({ object: { sha: remote.head } })
+      }
+      if (path === 'contents/latest.json') {
+        const manifest = commits[url.searchParams.get('ref')].manifest
+        return respond({
+          content: Buffer.from(JSON.stringify(manifest)).toString('base64'),
+        })
+      }
+      if (url.hostname === 'uploads.github.com') {
+        const release = releases[path.split('/')[1]]
+        const name = url.searchParams.get('name')
+        const asset = {
+          state: 'uploaded',
+          name,
+          digest: `sha256:${createHash('sha256').update(body).digest('hex')}`,
+          size: body.length,
+          browser_download_url: `https://github.com/alice/test/releases/download/${release.tag_name}/${name}`,
+        }
+        if (name === remote.corrupt) asset.digest = `sha256:${'0'.repeat(64)}`
+        release.assets.push(asset)
+        remote.afterUpload?.()
+        return respond(asset)
+      }
+      const data = body && JSON.parse(body)
+      if (path === 'releases' && method === 'POST') {
+        if (releases.some((r) => r.tag_name === data.tag_name))
+          return new Response(null, { status: 422 })
+        const release = { ...data, id: releases.length, assets: [] }
+        releases.push(release)
+        return respond(release)
+      }
+      if (path.startsWith('releases/')) {
+        const release = releases[path.split('/')[1]]
+        if (method === 'PATCH') Object.assign(release, data)
+        if (!release.draft) {
+          for (const asset of release.assets)
+            remote.downloads.set(asset.browser_download_url, asset.digest)
+        }
+        return respond(release)
+      }
+      if (path === 'git/trees') {
+        trees.push(data.tree)
+        return respond({ sha: String(trees.length - 1) })
+      }
+      if (path === 'git/commits') {
+        const file = trees[data.tree].find(
+          (file) => file.path === 'latest.json',
+        )
+        commits.push({
+          manifest: JSON.parse(file.content),
+          parent: data.parents[0] ?? null,
+        })
+        return respond({ sha: String(commits.length - 1) })
+      }
+      if (path === 'git/refs' || path === 'git/refs/heads/autobuild-updates') {
+        await remote.beforeSwitch?.()
+        if (remote.head !== commits[data.sha].parent && !data.force)
+          return new Response(null, { status: 422 })
+        const manifest = commits[data.sha].manifest
+        for (const { url } of Object.values(manifest.platforms)) {
+          assert.ok(
+            remote.downloads.has(url),
+            'missing public download at manifest switch',
+          )
+          assert.ok(
+            remote.downloads.has(`${url}.sig`),
+            'missing public signature at manifest switch',
+          )
+        }
+        remote.head = data.sha
+        return respond({})
+      }
+      throw new Error(`Unexpected GitHub request: ${method} ${url}`)
+    },
+  }
+  return remote
+}
+
+async function deploy(release, remote) {
+  return publish(
+    release.cwd,
+    {
+      ...testEnvironment,
+      ...release.env,
+      GITHUB_SHA: dev,
+      GH_TOKEN: 'fixture',
+    },
+    remote.fetch,
+  )
+}
+
+test('Autobuild publishes all signed downloads before enabling manual updates', async (t) => {
+  const remote = github()
+  const release = stageAll(t)
+  sign(release)
+  await deploy(release, remote)
+  assert.equal(remote.latest.version, '2.7.1')
+  assert.equal(remote.downloads.size, 24)
+  for (const [platform, suffix] of Object.entries(expected)) {
+    const { url, signature } = remote.latest.platforms[platform]
+    assert.ok(remote.downloads.has(url))
+    assert.equal(
+      signature,
+      release.read(`release-assets/clash-2.7.1-${suffix}.sig`).trim(),
+    )
+  }
+})
+
+function candidate(t, run, version, keys) {
+  const release = stageAll(t, run, version, keys)
+  sign(release)
+  return release
+}
+
+test('same-day, out-of-order and new-year runs only advance the complete channel', async (t) => {
+  const remote = github()
+  const first = candidate(t, '998', '2.6.63873')
+  await deploy(first, remote)
+  const downloads = new Map(remote.downloads)
+  const second = candidate(t, '999', '2.6.63937', first)
+  await deploy(second, remote)
+  assert.equal(remote.latest.version, '2.6.63937')
+  const nextYear = candidate(t, '1000', '2.7.1', first)
+  await deploy(nextYear, remote)
+  assert.equal(remote.latest.version, '2.7.1')
+  const late = candidate(t, '997', '2.6.63809', first)
+  await assert.rejects(deploy(late, remote), /already published/)
+  assert.equal(remote.latest.version, '2.7.1')
+  assert.equal(remote.downloads.size, 72)
+  for (const [url, digest] of downloads)
+    assert.equal(remote.downloads.get(url), digest)
+})
+
+test('a corrupt remote package leaves the last manifest and all downloads intact', async (t) => {
+  const remote = github()
+  const first = candidate(t, '999', '2.6.63937')
+  await deploy(first, remote)
+  const downloads = new Map(remote.downloads)
+  remote.corrupt = 'clash-2.7.1-arm64.dmg'
+  await assert.rejects(
+    deploy(candidate(t, '1000', '2.7.1', first), remote),
+    /asset/,
+  )
+  assert.equal(remote.latest.version, '2.6.63937')
+  assert.deepEqual(remote.downloads, downloads)
+})
+
+test('an obsolete dev commit cannot switch updates after dev advances during upload', async (t) => {
+  const remote = github()
+  remote.afterUpload = () => {
+    remote.dev = 'b'.repeat(40)
+  }
+  await assert.rejects(
+    deploy(candidate(t, '1000', '2.7.1'), remote),
+    /obsolete/,
+  )
+  assert.equal(remote.latest, undefined)
+  assert.equal(remote.downloads.size, 0)
+})
+
+test('a faster concurrent publisher wins even if both saw the same old manifest', async (t) => {
+  const remote = github()
+  const first = candidate(t, '998', '2.6.63873')
+  await deploy(first, remote)
+  const slow = candidate(t, '999', '2.6.63937', first)
+  const fast = candidate(t, '1000', '2.7.1', first)
+  remote.beforeSwitch = async () => {
+    remote.beforeSwitch = undefined
+    await deploy(fast, remote)
+  }
+  await assert.rejects(deploy(slow, remote), /422/)
+  assert.equal(remote.latest.version, '2.7.1')
+  for (const { url } of Object.values(remote.latest.platforms))
+    assert.ok(remote.downloads.has(url))
+})
+
+test('a pre-existing version tag cannot redirect a new release to another commit', async (t) => {
+  const remote = github()
+  remote.tag = 'b'.repeat(40)
+  await assert.rejects(deploy(candidate(t, '1000', '2.7.1'), remote), /tag/)
+  assert.equal(remote.latest, undefined)
+  assert.equal(remote.downloads.size, 0)
 })
