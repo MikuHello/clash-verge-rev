@@ -869,6 +869,26 @@ Section WebView2
 SectionEnd
 
 Section Install
+  ; Wait for a controlled shutdown after the user accepts UAC. Never force
+  ; termination if the app could not safely stop its core.
+  ${GetOptions} $CMDLINE "/WAITFORVERGE" $R0
+  ${IfNot} ${Errors}
+    StrCpy $R1 120
+    wait_for_verge:
+      nsis_tauri_utils::FindProcess "${MAINBINARYNAME}.exe"
+      Pop $R0
+      ${If} $R0 == 0
+        Sleep 250
+        IntOp $R1 $R1 - 1
+        IntCmp $R1 0 wait_for_verge_timeout wait_for_verge_timeout wait_for_verge
+        wait_for_verge_timeout:
+          MessageBox MB_ICONSTOP|MB_OK "Clash Verge is still running. Installation cancelled."
+          SetErrorLevel 2
+          Quit
+      ${EndIf}
+  ${EndIf}
+  ClearErrors
+
   SetOutPath $INSTDIR
 
   !ifmacrodef NSIS_HOOK_PREINSTALL
