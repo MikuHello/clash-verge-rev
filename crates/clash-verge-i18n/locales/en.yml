@@ -103,3 +103,5 @@ appUpdate:
   install: Authorization was cancelled or installation failed. Check system messages and installation permissions.
   restart: Automatic restart failed after installation. Restart the app manually.
   manual: "Get the correct installer from https://github.com/{repository}/releases."
+  rollback: Installation and rollback both failed. Check the installed package and service before restarting.
+  rollbackUnavailable: The current installer or its signature could not be downloaded for rollback. Installation stopped.

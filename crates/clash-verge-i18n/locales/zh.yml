@@ -103,3 +103,5 @@ appUpdate:
   install: 授权已取消或安装失败。请检查系统提示和安装目录权限。
   restart: 更新后未能自动重启，请手动重启应用。
   manual: "可从 https://github.com/{repository}/releases 获取匹配的安装包。"
+  rollback: 安装和回滚均失败，请在重启前检查已安装的软件包和服务状态。
+  rollbackUnavailable: 无法下载回滚所需的当前版本安装包或签名，已停止安装。

@@ -38,12 +38,16 @@ enum Error {
     Target,
     Download,
     Install,
+    RollbackUnavailable,
+    #[cfg(target_os = "linux")]
+    Rollback,
     #[cfg(not(windows))]
     Restart,
 }
 
 type Result<T> = std::result::Result<T, Error>;
 
+#[derive(Clone)]
 struct Channel {
     endpoint: String,
     key: PublicKey,
@@ -75,6 +79,7 @@ impl Channel {
         F: Future<Output = Result<reqwest::Response>>,
         C: Future<Output = bool>,
     {
+        let rollback = self.target.starts_with("linux-").then(|| self.clone());
         let Some(update) = self
             .check(|url| {
                 let response = get(url);
@@ -97,7 +102,49 @@ impl Channel {
         if !confirm(update.version.clone()).await {
             return Ok(Outcome::Cancelled);
         }
-        update.download(get).await.map(Outcome::Ready)
+        let mut package = update.download(&mut get).await?;
+        // A package manager can fail after removing files or the previous service.
+        // Obtain a rollback only after confirmation, from the same immutable release channel.
+        if let Some(installed) = rollback {
+            let previous = installed.download_installed(get).await.map_err(|error| match error {
+                Error::Download => Error::RollbackUnavailable,
+                other => other,
+            })?;
+            package.rollback = Some(Box::new(previous));
+        }
+        Ok(Outcome::Ready(package))
+    }
+
+    async fn download_installed<F: Future<Output = Result<reqwest::Response>>>(
+        self,
+        mut get: impl FnMut(String) -> F,
+    ) -> Result<VerifiedPackage> {
+        let version = self.current.to_string();
+        let name = filename(&self.target, &version)?;
+        let url = format!(
+            "https://github.com/{}/releases/download/autobuild-{version}/{name}",
+            self.repository
+        );
+        let mut response = get(format!("{url}.sig")).await?;
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|_| Error::Download)? {
+            if bytes.len() + chunk.len() > 16 * 1024 {
+                return Err(Error::Signature);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let signature = std::str::from_utf8(&bytes)
+            .map_err(|_| Error::Signature)?
+            .trim()
+            .to_owned();
+        Update {
+            version,
+            asset: Asset { signature, url },
+            name,
+            key: self.key,
+        }
+        .download(get)
+        .await
     }
 
     fn for_bundle(
@@ -214,6 +261,9 @@ fn filename(target: &str, version: &str) -> Result<String> {
 }
 
 struct VerifiedPackage {
+    rollback: Option<Box<Self>>,
+    #[cfg(any(test, target_os = "linux"))]
+    digest: String,
     path: std::path::PathBuf,
     #[cfg(windows)]
     _lock: tokio::fs::File,
@@ -258,6 +308,10 @@ impl Update {
         #[cfg(windows)]
         options.share_mode(1); // FILE_SHARE_READ
         let mut stored = options.read(true).open(&path).await.map_err(|_| Error::Download)?;
+        #[cfg(any(test, target_os = "linux"))]
+        use sha2::Digest as _;
+        #[cfg(any(test, target_os = "linux"))]
+        let mut digest = sha2::Sha256::new();
         let mut buffer = vec![0; 64 * 1024];
         loop {
             let n = stored.read(&mut buffer).await.map_err(|_| Error::Download)?;
@@ -265,9 +319,21 @@ impl Update {
                 break;
             }
             verifier.update(&buffer[..n]);
+            #[cfg(any(test, target_os = "linux"))]
+            digest.update(&buffer[..n]);
         }
         verifier.finalize().map_err(|_| Error::Signature)?;
         Ok(VerifiedPackage {
+            rollback: None,
+            #[cfg(any(test, target_os = "linux"))]
+            digest: {
+                use std::fmt::Write as _;
+                let mut result = String::with_capacity(64);
+                for byte in digest.finalize() {
+                    write!(result, "{byte:02x}").map_err(|_| Error::Signature)?;
+                }
+                result
+            },
             path,
             #[cfg(windows)]
             _lock: stored,
@@ -375,6 +441,9 @@ pub async fn check_app_update(app: tauri::AppHandle) -> super::CmdResult<bool> {
             Error::Download => t!("appUpdate.download"),
             Error::Signature => t!("appUpdate.signature"),
             Error::Install => t!("appUpdate.install"),
+            Error::RollbackUnavailable => t!("appUpdate.rollbackUnavailable"),
+            #[cfg(target_os = "linux")]
+            Error::Rollback => t!("appUpdate.rollback"),
             #[cfg(not(windows))]
             Error::Restart => t!("appUpdate.restart"),
         };
