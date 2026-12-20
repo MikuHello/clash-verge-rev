@@ -21,6 +21,7 @@ import { LayoutViewer } from './mods/layout-viewer'
 import { LiteModeViewer } from './mods/lite-mode-viewer'
 import { MiscViewer } from './mods/misc-viewer'
 import { SettingItem, SettingList } from './mods/setting-comp'
+import { SubscriptionSyncSetting } from './mods/subscription-sync'
 import { ThemeViewer } from './mods/theme-viewer'
 
 interface Props {
@@ -57,6 +58,7 @@ const SettingVergeAdvanced = ({ onError: _ }: Props) => {
       <ConfigViewer ref={configRef} />
       <MiscViewer ref={miscRef} />
       <LayoutViewer ref={layoutRef} />
+      <SubscriptionSyncSetting />
       <BackupViewer ref={backupRef} />
       <LiteModeViewer ref={liteModeRef} />
 

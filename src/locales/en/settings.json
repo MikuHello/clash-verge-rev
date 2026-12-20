@@ -322,6 +322,32 @@
         "autoEnterHint": "When closing the window, LightWeight Mode will be automatically activated after {{n}} minutes"
       }
     },
+    "subscriptionSync": {
+      "title": "Subscription sync",
+      "description": "Use a GitHub token with Gist read and write access and a separate sync password. Encrypted snapshots stay in a secret Gist. While connected, local and WebDAV backups cover app settings only.",
+      "password": "Sync password",
+      "unbound": "Disconnected",
+      "waiting": "Connected. Waiting for the first edit.",
+      "synced": "Synced",
+      "choose": "Choose one of the matching secret Gists.",
+      "partial": "Synced. Retry failed downloads manually on the Profiles page.",
+      "conflict": "Conflict. Sync is paused. Upload replaces the cloud version. Download replaces your local version.",
+      "push": "Upload local version",
+      "pull": "Download cloud version",
+      "later": "Decide later",
+      "offline": "GitHub is unavailable. Check your connection and verify again.",
+      "token": "Access denied. Check your token and Gist permissions.",
+      "missing": "Secret Gist unavailable. Check access and visibility.",
+      "incomplete": "Sync stopped because the Gist response was incomplete.",
+      "storage": "Cannot read or save local credentials or binding. Verify again.",
+      "decrypt": "Wrong password or damaged snapshot. Verify again.",
+      "local": "Unable to read or apply profiles. Check your local files.",
+      "connect": "Connect",
+      "verify": "Verify again",
+      "remove": "Disconnect",
+      "confirm": "Confirm disconnect",
+      "removeInfo": "Remove credentials from this device and keep both local profiles and the cloud snapshot."
+    },
     "backup": {
       "title": "Backup Setting",
       "tabs": {

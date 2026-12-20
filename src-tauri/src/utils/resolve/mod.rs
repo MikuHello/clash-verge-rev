@@ -72,6 +72,7 @@ pub(crate) fn resolve_setup_async() {
         Handle::refresh_clash();
         refresh_tray_menu().await;
         resolve_done();
+        feat::subscription_sync::dispatch(feat::subscription_sync::Action::Startup).await;
     });
 }
 
