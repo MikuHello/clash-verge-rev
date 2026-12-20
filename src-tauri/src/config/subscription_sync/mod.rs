@@ -54,6 +54,18 @@ pub(crate) struct SubscriptionSnapshot {
     script: Option<String>,
 }
 
+/// Local, one-shot restart marker. Never include it in either backup or sync data.
+pub(crate) const RESTORE_RESTART: &str = ".restart-after-restore";
+
+/// Treat unreadable or incomplete sync state as bound, independently of network and key availability.
+pub(crate) fn profiles_allowed(home: &Path) -> bool {
+    let sync = home.join("subscription-sync");
+    match sync.symlink_metadata() {
+        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        Ok(meta) => meta.is_dir() && fs::read_dir(sync).is_ok_and(|mut entries| entries.next().is_none()),
+    }
+}
+
 fn read_profiles(root: &Path) -> Result<IProfiles> {
     serde_yaml_ng::from_slice(&fs::read(root.join("profiles.yaml"))?).map_err(|_| anyhow!("Invalid subscription list"))
 }

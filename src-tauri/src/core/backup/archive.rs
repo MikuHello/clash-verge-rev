@@ -1,4 +1,4 @@
-use crate::config::{IVerge, snapshot};
+use crate::config::{IVerge, snapshot, subscription_sync::profiles_allowed};
 use anyhow::{Result, bail, ensure};
 use serde_yaml_ng::{Mapping, Value};
 use std::{
@@ -14,15 +14,6 @@ const LOCAL_FIELDS: [&str; 5] = [
     "startup_script",
     "enable_dns_settings",
 ];
-
-/// Treat unreadable or incomplete sync state as bound, independently of network and key availability.
-pub fn profiles_allowed(home: &Path) -> bool {
-    let sync = home.join("subscription-sync");
-    match sync.symlink_metadata() {
-        Err(e) => e.kind() == std::io::ErrorKind::NotFound,
-        Ok(meta) => meta.is_dir() && fs::read_dir(sync).is_ok_and(|mut entries| entries.next().is_none()),
-    }
-}
 
 fn portable_verge(mut data: Mapping) -> Result<Mapping> {
     for key in LOCAL_FIELDS {
@@ -163,7 +154,15 @@ fn prepare(home: &Path, bytes: &[u8], expected: BackupScope) -> Result<Vec<(std:
 }
 
 pub async fn restore(home: &Path, bytes: &[u8], expected: BackupScope) -> Result<Vec<snapshot::FileSnapshot>> {
-    let files = prepare(home, bytes, expected)?;
+    let mut files = prepare(home, bytes, expected)?;
+    if !profiles_allowed(home) {
+        // Include this in rollback if any restored setting fails to apply.
+        let marker = home.join(crate::config::subscription_sync::RESTORE_RESTART);
+        if marker.try_exists()? {
+            ensure!(marker.symlink_metadata()?.is_file(), "Invalid restore marker");
+        }
+        files.push((marker, Vec::new()));
+    }
     let paths = files.iter().map(|(path, _)| path.clone()).collect::<Vec<_>>();
     let snapshots = snapshot::capture_files(&paths).await?;
     for (index, (path, data)) in files.into_iter().enumerate() {

@@ -39,7 +39,7 @@ pub async fn export_local_backup(filename: String, destination: String) -> CmdRe
 #[tauri::command]
 pub async fn backup_includes_profiles() -> CmdResult<bool> {
     let home = crate::utils::dirs::app_home_dir().stringify_err()?;
-    Ok(crate::core::backup::archive::profiles_allowed(&home))
+    Ok(crate::config::subscription_sync::profiles_allowed(&home))
 }
 
 #[tauri::command]

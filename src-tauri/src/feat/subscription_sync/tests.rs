@@ -132,7 +132,7 @@ async fn secret_gist_restores_another_device_without_echo_or_plaintext() -> Resu
     let second = device(&temp.path().join("two"), &url)?;
     fs::write(first.root.join("profiles/Merge.yaml"), "secret: private-override")?;
     assert_eq!(first.execute(bind()).await.state, State::Synced);
-    assert!(!archive::profiles_allowed(&first.root));
+    assert!(!super::profiles_allowed(&first.root));
     assert_eq!(second.execute(bind()).await.state, State::Synced);
     let restored: crate::config::IProfiles = serde_yaml_ng::from_slice(&fs::read(second.root.join("profiles.yaml"))?)?;
     let file = restored.get_item("Merge")?.file.as_deref().unwrap();
@@ -265,7 +265,7 @@ async fn discovery_requires_complete_pages_and_user_choice_before_binding() -> R
         id: Some("2".into()),
     };
     assert_eq!(b.execute(select("incorrect")).await.state, State::Decrypt);
-    assert!(archive::profiles_allowed(&b.root));
+    assert!(super::profiles_allowed(&b.root));
     assert_eq!(b.execute(select("sync-password")).await.state, State::Synced);
     edit(&b, "custom: chosen")?;
     assert_eq!(b.execute(Action::Changed).await.state, State::Synced);
@@ -290,7 +290,7 @@ async fn paused_sync_keeps_local_changes_until_reauthentication_or_explicit_unbi
     server.lock().unwrap().unauthorized = false;
     fs::remove_file(temp.path().join("a.subscription-key"))?;
     assert_eq!(a.execute(Action::Startup).await.state, State::Storage);
-    assert!(!archive::profiles_allowed(&a.root));
+    assert!(!super::profiles_allowed(&a.root));
     assert_eq!(server.lock().unwrap().writes.len(), 1);
     assert_eq!(a.execute(bind()).await.state, State::Synced);
     let good = server.lock().unwrap().gists.pop().unwrap();
@@ -302,10 +302,10 @@ async fn paused_sync_keeps_local_changes_until_reauthentication_or_explicit_unbi
     server.lock().unwrap().gists = vec![good.clone()];
     fs::write(a.root.join("subscription-sync/binding.json"), "invalid")?;
     assert_eq!(a.execute(Action::Startup).await.state, State::Storage);
-    assert!(!archive::profiles_allowed(&a.root));
+    assert!(!super::profiles_allowed(&a.root));
     assert_eq!(read_merge(&a)?, "custom: local");
     assert_eq!(a.execute(Action::Unbind).await.state, State::Unbound);
-    assert!(archive::profiles_allowed(&a.root));
+    assert!(super::profiles_allowed(&a.root));
     assert!(!temp.path().join("a.subscription-key").exists());
     assert_eq!(server.lock().unwrap().gists, vec![good]);
     assert_eq!(server.lock().unwrap().writes.len(), 2);
@@ -380,7 +380,7 @@ async fn large_snapshots_do_not_depend_on_inline_gist_content_or_write_history()
     );
     server.lock().unwrap().gists[0]["files"]["clash-verge-rev.subscriptions.v1.enc"]["truncated"] = json!(true);
     assert_eq!(b.execute(bind()).await.state, State::Incomplete);
-    assert!(archive::profiles_allowed(&b.root));
+    assert!(super::profiles_allowed(&b.root));
     server.lock().unwrap().gists = vec![head];
     assert_eq!(b.execute(bind()).await.state, State::Synced);
     assert!(read_merge(&b)? == large);
@@ -402,7 +402,7 @@ async fn incomplete_binding_must_not_rediscover_or_create_a_replacement() -> Res
     server.lock().unwrap().gists.clear();
     assert_eq!(a.execute(Action::Startup).await.state, State::Storage);
     assert_eq!(server.lock().unwrap().writes.len(), 1);
-    assert!(!archive::profiles_allowed(&a.root));
+    assert!(!super::profiles_allowed(&a.root));
     Ok(())
 }
 
@@ -429,6 +429,57 @@ async fn failed_pull_preserves_the_local_manifest_and_retries_from_the_previous_
     let restart = Sync::isolated(&b.root, &url);
     assert_eq!(restart.execute(Action::Startup).await.state, State::Synced);
     assert_eq!(read_merge(&b)?, "custom: change");
+    assert_eq!(server.lock().unwrap().writes.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn bound_startup_preserves_unavailable_manifest() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (url, server) = github().await?;
+    let a = device(temp.path(), &url)?;
+    edit(&a, "custom: keep")?;
+    assert_eq!(a.execute(bind()).await.state, State::Synced);
+    let path = a.root.join("profiles.yaml");
+    fs::remove_file(&path)?;
+    for broken in [None, Some("{}"), Some("items: null"), Some("items: [")] {
+        if let Some(text) = broken {
+            fs::write(&path, text)?;
+        }
+        let profiles = crate::config::IProfiles::load_at_startup(&a.root).await;
+        assert!(
+            profiles.items.is_none(),
+            "must skip template initialization and cleanup"
+        );
+        assert_eq!(fs::read_to_string(&path).ok().as_deref(), broken);
+        let restart = Sync::isolated(&a.root, &url);
+        assert_eq!(restart.execute(Action::Startup).await.state, State::Local);
+        assert_eq!(restart.execute(Action::Changed).await.state, State::Local);
+    }
+    assert_eq!(server.lock().unwrap().writes.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn restoring_settings_skips_only_the_immediate_restart() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (url, server) = github().await?;
+    let a = device(temp.path(), &url)?;
+    edit(&a, "custom: synced")?;
+    assert_eq!(a.execute(bind()).await.state, State::Synced);
+    let archive = archive::create(&a.root)?;
+    let scope = archive::preview(&a.root, &archive)?;
+    edit(&a, "custom: pending")?;
+    archive::restore(&a.root, &archive, scope).await?;
+    let reads = server.lock().unwrap().reads;
+    Sync::isolated(&a.root, &url).execute(Action::Startup).await;
+    assert_eq!(server.lock().unwrap().reads, reads);
+    assert_eq!(server.lock().unwrap().writes.len(), 1);
+    assert_eq!(read_merge(&a)?, "custom: pending");
+    assert_eq!(
+        Sync::isolated(&a.root, &url).execute(Action::Startup).await.state,
+        State::Synced
+    );
     assert_eq!(server.lock().unwrap().writes.len(), 2);
     Ok(())
 }
