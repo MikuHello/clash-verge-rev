@@ -19,7 +19,6 @@ use crate::{
 use clash_verge_logging::{Type, logging, logging_error};
 use clash_verge_signal;
 
-pub mod dns;
 mod scheme;
 pub(crate) mod window;
 mod window_script;
@@ -56,8 +55,6 @@ pub(crate) fn resolve_setup_async() {
         init_window().await;
         feat::reconcile_startup_tun_availability().await;
         init_resources().await;
-        #[cfg(target_os = "macos")]
-        dns::restore_public_dns().await;
         if let Err(e) = init::init_dns_config().await {
             logging!(warn, Type::Setup, "DNS config initialization failed: {}", e);
         }
@@ -85,12 +82,6 @@ pub(crate) fn resolve_setup_async() {
 
 pub async fn resolve_reset_async() -> Result<(), anyhow::Error> {
     CoreManager::global().stop_core().await?;
-
-    #[cfg(target_os = "macos")]
-    {
-        use dns::restore_public_dns;
-        restore_public_dns().await;
-    }
 
     Ok(())
 }
