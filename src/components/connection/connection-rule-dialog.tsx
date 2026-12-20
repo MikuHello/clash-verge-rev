@@ -113,12 +113,7 @@ export function ConnectionRuleDialog({
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const [matchName, setMatchName] = useState(false)
-  const processName =
-    target.metadata.process?.trim() && targets.process?.type === 'PROCESS-PATH'
-      ? { type: 'PROCESS-NAME', value: target.metadata.process }
-      : undefined
-  const selected = kind === 'process' && matchName ? processName : targets[kind]
+  const selected = targets[kind]
   const matchingRoot = kind === 'domain' && scope === 'ROOT-DOMAIN'
   const editingDomain = kind === 'domain' && scope === 'DOMAIN-SUFFIX'
   const editingIP = kind === 'source' || kind === 'destination'
@@ -274,7 +269,6 @@ export function ConnectionRuleDialog({
               const nextTarget = targets[next]
               const rule = defaultRule(rules, targets, next)
               setMatchingInput(nextTarget?.value ?? '')
-              setMatchName(false)
               setKind(next)
               setPolicy(rule?.policy ?? null)
               setScope(
@@ -298,36 +292,6 @@ export function ConnectionRuleDialog({
           </TextField>
           {kind === 'process' ? (
             <>
-              {processName && (
-                <RadioGroup
-                  row
-                  aria-label={kindLabels.process}
-                  value={matchName ? 'name' : 'path'}
-                  onChange={(_, value) => {
-                    setMatchName(value === 'name')
-                    const next =
-                      value === 'name' ? processName : targets.process
-                    setPolicy(
-                      rules && next
-                        ? (findConnectionRule(rules, next)?.policy ?? null)
-                        : null,
-                    )
-                  }}
-                >
-                  <FormControlLabel
-                    value="path"
-                    disabled={blocked}
-                    control={<Radio size="small" />}
-                    label={t('connections.ruleDialog.fullPath')}
-                  />
-                  <FormControlLabel
-                    value="name"
-                    disabled={blocked}
-                    control={<Radio size="small" />}
-                    label={t('connections.ruleDialog.processName')}
-                  />
-                </RadioGroup>
-              )}
               {target.metadata.process?.trim() && (
                 <TextField
                   fullWidth

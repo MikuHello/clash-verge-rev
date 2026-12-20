@@ -378,18 +378,20 @@ it.each(['active profile', 'rule extension', 'rule file'])(
 )
 
 it.each([
-  ['name', 'PROCESS-NAME,browser,REJECT'],
-  ['path', 'PROCESS-PATH,/bin/browser,REJECT'],
-])('uses the selected process %s', async (kind, expected) => {
-  await openRules('browser')
-  if (kind === 'name')
-    await act(async () => byText('label', 'Process name').click())
-  await choosePolicy(proxies.components.enums.policies.REJECT)
-  await act(async () => byText('button', 'Add and apply').click())
-  expect(load(files.get('a-rules')!)).toEqual({
-    prepend: [expected, 'DOMAIN,old.example,DIRECT'],
-  })
-})
+  ['other', 'PROCESS-NAME,other,REJECT'],
+  ['browser', 'PROCESS-PATH,/bin/browser,REJECT'],
+])(
+  'prefers the path and falls back to the name for %s',
+  async (process, expected) => {
+    await openRules(process)
+    expect(document.querySelector('input[type=radio][value=name]')).toBeNull()
+    await choosePolicy(proxies.components.enums.policies.REJECT)
+    await act(async () => byText('button', 'Add and apply').click())
+    expect(load(files.get('a-rules')!)).toEqual({
+      prepend: [expected, 'DOMAIN,old.example,DIRECT'],
+    })
+  },
+)
 
 it('rejects a group removed since the last proxy refresh', async () => {
   await openRules()
