@@ -182,30 +182,34 @@ impl Sync {
         .map_err(|_| State::Local)?
     }
 
+    fn unbind(&self) -> Result<State> {
+        CredentialStore::new(&self.root)
+            .and_then(|s| s.clear())
+            .map_err(|_| State::Storage)?;
+        if let Err(e) = fs::remove_file(self.root.join("subscription-sync/binding.json"))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            return Err(State::Storage);
+        }
+        if !profiles_allowed(&self.root) {
+            return Err(State::Storage);
+        }
+        Ok(State::Unbound)
+    }
+
+    fn consume_restore_restart(&self) -> Result<bool> {
+        match fs::remove_file(self.root.join(crate::config::subscription_sync::RESTORE_RESTART)) {
+            Ok(()) => Ok(true),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err(State::Storage),
+        }
+    }
+
     async fn run(&self, action: Action, choices: &mut Vec<String>) -> Result<State> {
         if matches!(action, Action::Unbind) {
-            CredentialStore::new(&self.root)
-                .and_then(|s| s.clear())
-                .map_err(|_| State::Storage)?;
-            if let Err(e) = fs::remove_file(self.root.join("subscription-sync/binding.json"))
-                && e.kind() != std::io::ErrorKind::NotFound
-            {
-                return Err(State::Storage);
-            }
-            if !profiles_allowed(&self.root) {
-                return Err(State::Storage);
-            }
-            return Ok(State::Unbound);
+            return self.unbind();
         }
-        let after_restore = if matches!(action, Action::Startup) {
-            match fs::remove_file(self.root.join(crate::config::subscription_sync::RESTORE_RESTART)) {
-                Ok(()) => true,
-                Err(err) if err.kind() == std::io::ErrorKind::NotFound => false,
-                Err(_) => return Err(State::Storage),
-            }
-        } else {
-            false
-        };
+        let after_restore = matches!(action, Action::Startup) && self.consume_restore_restart()?;
         let mut binding = self.load()?;
         if profiles_allowed(&self.root) && !matches!(action, Action::Bind { .. }) {
             return Ok(State::Unbound);
