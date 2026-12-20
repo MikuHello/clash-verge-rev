@@ -62,13 +62,13 @@ fn handoff(package: VerifiedPackage) -> Result<()> {
 fn handoff(package: VerifiedPackage) -> Result<()> {
     use std::env::consts::ARCH;
     let deb = package.path.extension().is_some_and(|s| s == "deb");
-    let (manager, flag, expected) = match (deb, ARCH) {
-        (true, "x86_64") => ("/usr/bin/dpkg", "-i", "amd64"),
-        (true, "aarch64") => ("/usr/bin/dpkg", "-i", "arm64"),
-        (true, "arm") => ("/usr/bin/dpkg", "-i", "armhf"),
-        (false, "x86_64") => ("/usr/bin/rpm", "-U", "x86_64"),
-        (false, "aarch64") => ("/usr/bin/rpm", "-U", "aarch64"),
-        (false, "arm") => ("/usr/bin/rpm", "-U", "armhfp"),
+    let (manager, expected) = match (deb, ARCH) {
+        (true, "x86_64") => ("/usr/bin/dpkg", "amd64"),
+        (true, "aarch64") => ("/usr/bin/dpkg", "arm64"),
+        (true, "arm") => ("/usr/bin/dpkg", "armhf"),
+        (false, "x86_64") => ("/usr/bin/rpm", "x86_64"),
+        (false, "aarch64") => ("/usr/bin/rpm", "aarch64"),
+        (false, "arm") => ("/usr/bin/rpm", "armhfp"),
         _ => return Err(Error::Target),
     };
     let info = if deb {
@@ -87,15 +87,30 @@ fn handoff(package: VerifiedPackage) -> Result<()> {
     if !info.status.success() || String::from_utf8_lossy(&info.stdout).trim() != expected {
         return Err(Error::Target);
     }
+    let old = package.rollback.as_ref().ok_or(Error::Install)?;
+    // One authorization covers failure recovery too. The script is fixed at build time.
+    // Never interpolate file paths or other input into privileged shell code.
     let status = Command::new("/usr/bin/pkexec")
-        .args([manager, flag])
+        .args([
+            "/bin/bash",
+            "--noprofile",
+            "--norc",
+            "-c",
+            include_str!("linux.sh"),
+            "cv-update",
+        ])
+        .arg(if deb { "deb" } else { "rpm" })
         .arg(&package.path)
+        .arg(&package.digest)
+        .arg(&old.path)
+        .arg(&old.digest)
         .status()
         .map_err(|_| Error::Install)?;
-    if !status.success() {
-        return Err(Error::Install);
+    match status.code() {
+        Some(0) => Ok(()),
+        Some(21) => Err(Error::Rollback),
+        _ => Err(Error::Install),
     }
-    Ok(())
 }
 
 #[cfg(target_os = "macos")]

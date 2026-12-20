@@ -65,6 +65,7 @@ async fn confirmation_hands_off_only_the_selected_signed_package_and_removes_the
             .unwrap();
         let path = package.path.clone();
         assert_eq!(path.file_name().unwrap(), name);
+        assert_eq!(package.digest.len(), 64);
         assert_eq!(std::fs::read_to_string(&path).unwrap(), target);
         drop(package);
         assert!(!path.exists());
@@ -163,5 +164,62 @@ async fn the_manual_command_never_hands_off_a_cancelled_incomplete_or_untrusted_
             "complete" => assert!(matches!(result, Ok(Outcome::Ready(_)))),
             _ => assert!(matches!(result, Err(Error::Signature))),
         }
+    }
+}
+
+#[tokio::test]
+async fn linux_confirmation_requires_a_signed_rollback_for_the_installed_version() {
+    for kind in ["deb", "rpm"] {
+        let target = format!("linux-x86_64-{kind}");
+        let channel = Channel::new(&config(), "2.6.65", &target).unwrap();
+        let mut requests = Vec::new();
+        let result = channel
+            .prepare(
+                |url| {
+                    requests.push(url.clone());
+                    let body = if url == ENDPOINT {
+                        include_str!("latest.json").to_string()
+                    } else if url.ends_with(".sig") {
+                        // Real signature, wrong installed version.
+                        let manifest: Value = serde_json::from_str(include_str!("latest.json")).unwrap();
+                        manifest["platforms"][&target]["signature"].as_str().unwrap().to_owned()
+                    } else {
+                        target.clone()
+                    };
+                    async move { Ok(tauri::http::Response::new(body).into()) }
+                },
+                |_| async { true },
+            )
+            .await;
+        assert!(matches!(result, Err(Error::Signature)));
+        assert!(requests.contains(&format!(
+            "https://github.com/sample/fork/releases/download/autobuild-2.6.65/clash-2.6.65-x64.{kind}.sig"
+        )));
+    }
+}
+
+#[tokio::test]
+async fn signed_linux_rollback_is_temporary_and_pinned_to_the_current_release() {
+    for target in ["linux-x86_64-deb", "linux-x86_64-rpm"] {
+        let channel = Channel::new(&config(), "2.6.129", target).unwrap();
+        let manifest: Value = serde_json::from_str(include_str!("latest.json")).unwrap();
+        let package = channel
+            .download_installed(|url| {
+                let asset = &manifest["platforms"][target];
+                let body = if url == format!("{}.sig", asset["url"].as_str().unwrap()) {
+                    asset["signature"].as_str().unwrap().to_string()
+                } else {
+                    assert_eq!(url, asset["url"]);
+                    target.to_string()
+                };
+                async move { Ok(tauri::http::Response::new(body).into()) }
+            })
+            .await
+            .unwrap();
+        let path = package.path.clone();
+        assert_eq!(package.digest.len(), 64);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), target);
+        drop(package);
+        assert!(!path.exists());
     }
 }
