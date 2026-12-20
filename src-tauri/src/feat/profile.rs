@@ -90,6 +90,19 @@ pub(crate) async fn refresh_subscription(
     uid: &str,
     option: Option<&PrfOption>,
 ) -> Result<bool> {
+    refresh_subscription_with(profiles, root, uid, option, async |url, request| {
+        PrfItem::download(url, None, None, Some(request)).await
+    })
+    .await
+}
+
+pub(crate) async fn refresh_subscription_with(
+    profiles: &clash_verge_draft::Draft<crate::config::IProfiles>,
+    root: &std::path::Path,
+    uid: &str,
+    option: Option<&PrfOption>,
+    mut download: impl AsyncFnMut(&str, &PrfOption) -> Result<PrfItem>,
+) -> Result<bool> {
     let original = profiles.latest_arc().get_item(uid)?.clone();
     let url = original.url.as_deref().context("Missing subscription URL")?;
     let mut request = PrfOption::merge(original.option.as_ref(), option).unwrap_or_default();
@@ -98,16 +111,12 @@ pub(crate) async fn refresh_subscription(
             request.self_proxy = Some(matches!(proxy, ProxyType::Localhost));
             request.with_proxy = Some(matches!(proxy, ProxyType::System));
         }
-        match PrfItem::download(url, None, None, Some(&request)).await {
+        match download(url, &request).await {
             Ok(item) => {
                 profiles_update_item_safe(profiles, root, &original, item).await?;
                 return Ok(route.is_some());
             }
-            Err(err)
-                if err.is::<SubscriptionTooLarge>()
-                    || err.is::<crate::config::InvalidSubscription>()
-                    || matches!(route, Some(ProxyType::System)) =>
-            {
+            Err(err) if err.is::<SubscriptionTooLarge>() || matches!(route, Some(ProxyType::System)) => {
                 return Err(err);
             }
             Err(err) => logging!(
