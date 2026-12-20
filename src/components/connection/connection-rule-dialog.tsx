@@ -73,6 +73,21 @@ function getInitialKind(target: ConnectionRuleTarget) {
       ) ?? 'domain')
 }
 
+function defaultRule(
+  rules: string[] | null,
+  targets: ReturnType<typeof getConnectionRuleTargets>,
+  kind: ConnectionRuleKind,
+) {
+  const target = targets[kind]
+  if (!rules || !target) return undefined
+  return (
+    findConnectionRule(rules, target) ??
+    (kind === 'domain'
+      ? findConnectionRule(rules, { ...target, type: 'DOMAIN-SUFFIX' })
+      : undefined)
+  )
+}
+
 export function ConnectionRuleDialog({
   target,
   onClose,
@@ -147,6 +162,8 @@ export function ConnectionRuleDialog({
 
   const unavailablePolicy = Boolean(policy && !policies.includes(policy))
   const blocked = loading || saving || rules === null
+  const saveDisabled =
+    blocked || !condition || invalidValue || !policy || unavailablePolicy
 
   useEffect(() => {
     let cancelled = false
@@ -159,17 +176,11 @@ export function ConnectionRuleDialog({
     ])
       .then(([content, root]) => {
         const loadedRules = getConnectionRules(content)
-        const initialKind = getInitialKind(target)
-        const selectedTarget = ruleTargets[initialKind]
-        const initial = selectedTarget
-          ? (findConnectionRule(loadedRules, selectedTarget) ??
-            (initialKind === 'domain'
-              ? findConnectionRule(loadedRules, {
-                  ...selectedTarget,
-                  type: 'DOMAIN-SUFFIX',
-                })
-              : undefined))
-          : undefined
+        const initial = defaultRule(
+          loadedRules,
+          ruleTargets,
+          getInitialKind(target),
+        )
         if (cancelled) return
         setRootDomain(root)
         setRules(loadedRules)
@@ -189,14 +200,7 @@ export function ConnectionRuleDialog({
   }, [target, loadAttempt])
 
   const handleSave = useLockFn(async () => {
-    if (
-      blocked ||
-      !condition ||
-      invalidValue ||
-      !policy ||
-      !policies.includes(policy)
-    )
-      return
+    if (saveDisabled) return
     if (/[\r\n,]/u.test(condition.value) || /[\r\n,]/u.test(policy)) {
       setError(t('connections.ruleDialog.unsupportedValue'))
       return
@@ -268,16 +272,7 @@ export function ConnectionRuleDialog({
             onChange={(event) => {
               const next = event.target.value as ConnectionRuleKind
               const nextTarget = targets[next]
-              const rule =
-                rules && nextTarget
-                  ? (findConnectionRule(rules, nextTarget) ??
-                    (next === 'domain'
-                      ? findConnectionRule(rules, {
-                          ...nextTarget,
-                          type: 'DOMAIN-SUFFIX',
-                        })
-                      : undefined))
-                  : undefined
+              const rule = defaultRule(rules, targets, next)
               setMatchingInput(nextTarget?.value ?? '')
               setMatchName(false)
               setKind(next)
@@ -558,13 +553,7 @@ export function ConnectionRuleDialog({
         <Button
           variant="contained"
           loading={saving}
-          disabled={
-            blocked ||
-            !condition ||
-            invalidValue ||
-            !policy ||
-            !policies.includes(policy)
-          }
+          disabled={saveDisabled}
           onClick={handleSave}
         >
           {t(
