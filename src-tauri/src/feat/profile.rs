@@ -102,7 +102,11 @@ pub(crate) async fn refresh_subscription(
                 profiles_update_item_safe(profiles, root, &original, item).await?;
                 return Ok(route.is_some());
             }
-            Err(err) if err.is::<SubscriptionTooLarge>() || matches!(route, Some(ProxyType::System)) => {
+            Err(err)
+                if err.is::<SubscriptionTooLarge>()
+                    || err.is::<crate::config::InvalidSubscription>()
+                    || matches!(route, Some(ProxyType::System)) =>
+            {
                 return Err(err);
             }
             Err(err) => logging!(
@@ -144,7 +148,12 @@ pub async fn update_profile(uid: &String, option: Option<&PrfOption>, is_mannual
         }
     }
     let is_current = profiles.latest_arc().current.as_ref() == Some(uid);
-    let should_refresh = is_current || (!profile_persisted && is_mannual_trigger);
+    if profile_persisted && is_current {
+        // The active candidate was already applied transactionally with its manifest.
+        crate::config::profiles::activate_selected_nodes();
+        handle::Handle::refresh_clash();
+    }
+    let should_refresh = !profile_persisted && (is_current || is_mannual_trigger);
 
     if should_refresh {
         logging!(info, Type::Config, "[订阅更新] 更新内核配置");
@@ -162,11 +171,6 @@ pub async fn update_profile(uid: &String, option: Option<&PrfOption>, is_mannual
                     Err(err) => err.to_string(),
                 };
                 let message = mask_err(&message);
-                let message = if profile_persisted {
-                    format!("订阅已保存，但未能确认已应用到内核: {message}")
-                } else {
-                    message
-                };
                 logging!(error, Type::Config, "[订阅更新] 更新失败: {}", message);
                 handle::Handle::notice_message("update_failed", &message);
                 bail!(message);

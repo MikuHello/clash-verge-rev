@@ -27,6 +27,17 @@ pub(super) fn normalize_profile_home_url(raw: &str) -> Option<String> {
     Some(url.to_string().into())
 }
 
+#[derive(Debug)]
+pub(crate) struct InvalidSubscription;
+
+impl std::fmt::Display for InvalidSubscription {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("invalid remote profile: expected a list of proxies or a mapping of proxy providers")
+    }
+}
+
+impl std::error::Error for InvalidSubscription {}
+
 #[derive(Debug, Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DownloadFailure {
@@ -400,10 +411,20 @@ impl PrfItem {
 
         let data = data.trim_start_matches('\u{feff}');
 
-        let yaml = serde_yaml_ng::from_str::<Mapping>(data).context("the remote profile data is invalid yaml")?;
-
-        if !yaml.contains_key("proxies") && !yaml.contains_key("proxy-providers") {
-            bail!("profile does not contain `proxies` or `proxy-providers`");
+        let yaml = serde_yaml_ng::from_str::<Mapping>(data).map_err(|_| InvalidSubscription)?;
+        let proxies = yaml.get("proxies");
+        let providers = yaml.get("proxy-providers");
+        if (proxies.is_none() && providers.is_none())
+            || proxies.is_some_and(|v| {
+                !v.as_sequence()
+                    .is_some_and(|items| items.iter().all(|p| p.is_mapping()))
+            })
+            || providers.is_some_and(|v| {
+                !v.as_mapping()
+                    .is_some_and(|items| items.values().all(|p| p.is_mapping()))
+            })
+        {
+            return Err(InvalidSubscription.into());
         }
 
         Ok(Self {

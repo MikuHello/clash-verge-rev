@@ -553,6 +553,8 @@ pub(crate) async fn profiles_update_item_safe(
     profiles
         .with_data_modify(|mut profiles| async move {
             let uid = original.uid.as_deref().context("Missing subscription ID")?;
+            let active = profiles.current.as_deref().is_none_or(|id| id == uid);
+            let rollback = (active && crate::APP_HANDLE.get().is_some()).then(|| profiles.clone());
             let current = profiles
                 .items
                 .as_mut()
@@ -567,9 +569,26 @@ pub(crate) async fn profiles_update_item_safe(
                 .as_str();
             IProfiles::validate_profile_file(file)?;
             let dir = root.join("profiles");
-            let temp = tempfile::NamedTempFile::new_in(&dir)?.into_temp_path();
+            let temp = tempfile::Builder::new()
+                .prefix("R")
+                .suffix(".yaml")
+                .rand_bytes(16)
+                .tempfile_in(&dir)?
+                .into_temp_path();
             fs::write(&temp, item.file_data.context("Missing subscription body")?.as_bytes()).await?;
-            temp.persist(dir.join(file))?;
+            let staged = if rollback.is_some() {
+                // Keep the old cache addressable until both the core and manifest accept the new one.
+                current.file = Some(
+                    temp.file_name()
+                        .and_then(|s| s.to_str())
+                        .context("Invalid cache name")?
+                        .into(),
+                );
+                Some(temp)
+            } else {
+                temp.persist(dir.join(file))?;
+                None
+            };
             // Request overrides and proxy fallback are transient. Keep the user's saved options.
             current.download_failure = None;
             current.extra = item.extra;
@@ -578,15 +597,27 @@ pub(crate) async fn profiles_update_item_safe(
             if profiles.current.is_none() {
                 profiles.current = Some(uid.into());
             }
+            if let (Some(previous), Some(temp)) = (rollback, staged) {
+                let guard = match crate::core::CoreManager::global()
+                    .update_config_forced_with_profiles(&profiles, &previous)
+                    .await?
+                {
+                    Ok(guard) => guard,
+                    Err(outcome) => bail!("{outcome}"),
+                };
+                temp.keep()?;
+                return Ok((profiles, Some(guard)));
+            }
             help::save_yaml(
                 &root.join("profiles.yaml"),
                 &profiles,
                 Some("# Profiles Config for Clash Verge"),
             )
             .await?;
-            Ok((profiles, ()))
+            Ok((profiles, None))
         })
         .await
+        .map(drop)
 }
 
 #[derive(Debug, PartialEq, Eq)]

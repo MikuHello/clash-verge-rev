@@ -343,6 +343,10 @@ const REALITY: &str = "proxies:
 ";
 
 async fn source(len: usize, declared: bool) -> Result<Server> {
+    source_with_body(len, declared, REALITY).await
+}
+
+async fn source_with_body(len: usize, declared: bool, first: &'static str) -> Result<Server> {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let url = format!("http://{}/sub", listener.local_addr()?);
     let requests = Arc::new(AtomicUsize::new(0));
@@ -361,7 +365,7 @@ async fn source(len: usize, declared: bool) -> Result<Server> {
                 String::new()
             };
             let header = format!("HTTP/1.1 200 OK\r\n{length}Connection: close\r\n\r\n");
-            let mut body = REALITY.as_bytes().to_vec();
+            let mut body = if n == 0 { first } else { REALITY }.as_bytes().to_vec();
             body.resize(size, b' ');
             let _ = socket.write_all(header.as_bytes()).await;
             let _ = socket.write_all(&body).await;
@@ -487,6 +491,12 @@ async fn manual_refresh_keeps_the_current_cache_on_limit_and_clears_failure_on_r
     }
     fs::write(a.path().join("profiles/r3.yaml"), "prepend: [updated]")?;
     let root = b.path();
+    // A changed source must be fetched even when the previous URL has a local cache.
+    let list = root.join("profiles.yaml");
+    fs::write(
+        &list,
+        fs::read_to_string(&list)?.replace(&server.url, "https://example.invalid/previous"),
+    )?;
     let cache = root.join("profiles/R1.yaml");
     fs::write(&cache, "proxies: [cached]")?;
     let snapshot = SubscriptionSnapshot::capture(a.path())?;
@@ -512,5 +522,59 @@ async fn manual_refresh_keeps_the_current_cache_on_limit_and_clears_failure_on_r
         SubscriptionSnapshot::capture(root)?.fingerprint()?,
         snapshot.fingerprint()?
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn extension_changes_preserve_local_remote_edits_without_requesting_the_source() -> Result<()> {
+    let server = source(REALITY.len(), true).await?;
+    let a = sample()?;
+    let b = sample()?;
+    for device in [&a, &b] {
+        let list = device.path().join("profiles.yaml");
+        let yaml = fs::read_to_string(&list)?
+            .replace("https://example.invalid/sub", &server.url)
+            .replace("with_proxy: true", "with_proxy: false");
+        fs::write(&list, yaml)?;
+    }
+    fs::write(a.path().join("profiles/r3.yaml"), "prepend: [updated]")?;
+    let root = b.path();
+    fs::write(root.join("profiles/R1.yaml"), "proxies: []\n# local edits")?;
+    let snapshot = SubscriptionSnapshot::capture(a.path())?;
+    let profiles = snapshot.restore_with_downloads(root).await?;
+    assert_eq!(server.requests.load(Ordering::Relaxed), 0);
+    assert_eq!(profiles.get_item("R1")?.file.as_deref(), Some("R1.yaml"));
+    assert_eq!(
+        fs::read_to_string(root.join("profiles/R1.yaml"))?,
+        "proxies: []\n# local edits"
+    );
+    assert_eq!(
+        SubscriptionSnapshot::capture(root)?.fingerprint()?,
+        snapshot.fingerprint()?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn malformed_subscription_cannot_replace_an_active_cache() -> Result<()> {
+    let invalid = "proxies: 123";
+    let server = source_with_body(invalid.len(), true, invalid).await?;
+    let a = sample()?;
+    let root = a.path();
+    let list = root.join("profiles.yaml");
+    let yaml = fs::read_to_string(&list)?
+        .replace("https://example.invalid/sub", &server.url)
+        .replace("with_proxy: true", "with_proxy: false");
+    fs::write(&list, &yaml)?;
+    let cache = root.join("profiles/R1.yaml");
+    fs::write(&cache, REALITY)?;
+    let draft = clash_verge_draft::Draft::new(serde_yaml_ng::from_str(&yaml)?);
+    assert!(
+        crate::feat::refresh_subscription(&draft, root, "R1", None)
+            .await
+            .is_err()
+    );
+    assert_eq!(server.requests.load(Ordering::Relaxed), 1);
+    assert_eq!(fs::read_to_string(cache)?, REALITY);
     Ok(())
 }
