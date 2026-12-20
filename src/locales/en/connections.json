@@ -62,7 +62,6 @@
     "destinationIp": "Destination IP",
     "sourceHint": "Matches all requests from this IP or subnet, including requests from other applications. No port filtering.",
     "destinationHint": "Matches this destination IP or subnet across all domains. No port filtering.",
-    "processName": "Process name",
     "fullPath": "Full path",
     "connectionHost": "Current connection domain: {{host}}",
     "invalidDomain": "Enter the current domain or a parent domain with at least two labels.",

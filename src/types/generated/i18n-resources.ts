@@ -60,7 +60,6 @@ export interface TranslationResources {
         noMetadata: string
         noProfile: string
         policyUnavailable: string
-        processName: string
         processNameHint: string
         processPathHint: string
         profileChanged: string

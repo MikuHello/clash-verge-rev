@@ -52,7 +52,6 @@ export const translationKeys = [
   'connections.ruleDialog.destinationIp',
   'connections.ruleDialog.sourceHint',
   'connections.ruleDialog.destinationHint',
-  'connections.ruleDialog.processName',
   'connections.ruleDialog.fullPath',
   'connections.ruleDialog.connectionHost',
   'connections.ruleDialog.invalidDomain',
