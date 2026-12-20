@@ -220,7 +220,7 @@ interface IClashInfo {
 
 interface IProfileItem {
   uid: string
-  type?: 'local' | 'remote' | 'merge' | 'script'
+  type?: 'local' | 'remote' | 'merge' | 'script' | 'rules'
   name?: string
   desc?: string
   file?: string
