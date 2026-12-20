@@ -3,8 +3,6 @@ import { createHash } from 'node:crypto'
 const SERVICE_URL_PREFIX =
   'https://github.com/clash-verge-rev/clash-verge-service-ipc/releases/download'
 
-// GitHub release asset digests for clash-verge-service-ipc v2.8.2.
-// Pin the installer and service together with the matching Cargo dependency.
 const SERVICE_DIGESTS = {
   'aarch64-apple-darwin':
     'eb8384ab45f98b6e55af731ad6c459416aabdf6e2f8d1331ea4948d70447f67f',
