@@ -780,6 +780,22 @@ pub async fn enhance(profiles: &IProfiles) -> Result<(Mapping, HashSet<String>, 
     } = cfg_vals;
 
     let profile = collect_profile_items(profiles).await?;
+    // Check only the original subscription, before local DNS, Merge or Script.
+    let enable_dns_settings = if let Some(uid) = profiles.current.as_deref() {
+        let store = crate::config::dns::DnsOverrides::new(&dirs::app_home_dir()?, enable_dns_settings);
+        match store.resolve(uid, &profile.config).await {
+            Ok(state) => {
+                state.notify_if_disabled();
+                state.enabled
+            }
+            Err(error) => {
+                logging!(warn, Type::Config, "Cannot verify profile DNS override: {error}");
+                false
+            }
+        }
+    } else {
+        false
+    };
     let config = profile.config;
     let merge_item = profile.merge_item;
     let script_item = profile.script_item;

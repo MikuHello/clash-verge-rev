@@ -42,6 +42,7 @@ interface IConfigData {
     'auto-route': boolean
     'auto-redirect'?: boolean
     'auto-detect-interface': boolean
+    'dns-mode'?: string
     'dns-hijack': string[]
     'route-exclude-address'?: string[]
     'strict-route': boolean
@@ -883,7 +884,6 @@ interface IVergeConfig {
   enable_auto_launch?: boolean
   enable_silent_start?: boolean
   enable_system_proxy?: boolean
-  enable_dns_settings?: boolean
   proxy_auto_config?: boolean
   pac_file_content?: string
   proxy_host?: string
