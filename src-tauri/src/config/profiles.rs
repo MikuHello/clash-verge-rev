@@ -274,43 +274,6 @@ impl IProfiles {
         Ok(())
     }
 
-    /// Updates fields returned by a remote profile refresh.
-    async fn update_item(&mut self, uid: &str, item: &mut PrfItem) -> Result<()> {
-        if self.items.is_none() {
-            self.items = Some(vec![]);
-        }
-
-        let _ = self.get_item(uid)?;
-
-        if let Some(items) = self.items.as_mut() {
-            for each in items.iter_mut() {
-                if each.uid.as_deref() == Some(uid) {
-                    each.extra = item.extra;
-                    each.updated = item.updated;
-                    each.home = item.home.to_owned();
-                    each.option = PrfOption::merge(each.option.as_ref(), item.option.as_ref());
-                    if let Some(file_data) = item.file_data.take() {
-                        let file = each.file.take();
-                        let file =
-                            file.unwrap_or_else(|| item.file.take().unwrap_or_else(|| format!("{}.yaml", uid).into()));
-
-                        each.file = Some(file.clone());
-
-                        let path = dirs::app_profiles_dir()?.join(file.as_str());
-
-                        fs::write(&path, file_data.as_bytes())
-                            .await
-                            .with_context(|| format!("failed to write to file \"{file}\""))?;
-                    }
-
-                    break;
-                }
-            }
-        }
-
-        self.save_file().await
-    }
-
     pub(crate) fn plan_delete_item(&mut self, uid: &str) -> Result<(bool, ProfileDeletePlan)> {
         let deleting_current = self.current.as_deref().is_none_or(|current| current == uid);
         let delete_uids = self.get_item(uid)?.option.as_ref().map_or_else(Vec::new, |op| {
@@ -580,11 +543,47 @@ pub(crate) async fn profiles_save_file_safe() -> Result<()> {
         .await
 }
 
-pub(crate) async fn profiles_update_item_safe(index: &str, item: &mut PrfItem) -> Result<()> {
-    Config::profiles()
-        .await
+pub(crate) async fn profiles_update_item_safe(
+    profiles: &Draft<IProfiles>,
+    root: &Path,
+    original: &PrfItem,
+    item: PrfItem,
+) -> Result<()> {
+    let _guard = PROFILE_WRITE_LOCK.lock().await;
+    profiles
         .with_data_modify(|mut profiles| async move {
-            profiles.update_item(index, item).await?;
+            let uid = original.uid.as_deref().context("Missing subscription ID")?;
+            let current = profiles
+                .items
+                .as_mut()
+                .and_then(|items| items.iter_mut().find(|i| i.uid.as_deref() == Some(uid)))
+                .context("Subscription removed while updating")?;
+            if current.url != original.url || current.option != original.option || current.file != original.file {
+                bail!("Subscription changed while updating");
+            }
+            let file = current
+                .file
+                .get_or_insert_with(|| format!("{uid}.yaml").into())
+                .as_str();
+            IProfiles::validate_profile_file(file)?;
+            let dir = root.join("profiles");
+            let temp = tempfile::NamedTempFile::new_in(&dir)?.into_temp_path();
+            fs::write(&temp, item.file_data.context("Missing subscription body")?.as_bytes()).await?;
+            temp.persist(dir.join(file))?;
+            // Request overrides and proxy fallback are transient. Keep the user's saved options.
+            current.download_failure = None;
+            current.extra = item.extra;
+            current.updated = item.updated;
+            current.home = item.home;
+            if profiles.current.is_none() {
+                profiles.current = Some(uid.into());
+            }
+            help::save_yaml(
+                &root.join("profiles.yaml"),
+                &profiles,
+                Some("# Profiles Config for Clash Verge"),
+            )
+            .await?;
             Ok((profiles, ()))
         })
         .await

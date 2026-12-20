@@ -1,6 +1,6 @@
 use super::{Content, Source, SubscriptionSnapshot, read_profiles};
 use crate::{
-    config::{IProfiles, PrfItem, PrfOption},
+    config::{DownloadFailure, IProfiles, PrfItem, PrfOption},
     utils::tmpl,
 };
 use anyhow::{Context as _, Result};
@@ -8,19 +8,21 @@ use smartstring::alias::String as Text;
 use std::{fs, io::Write as _, path::Path};
 use tempfile::NamedTempFile;
 
-struct Staging<'a> {
-    dir: &'a Path,
+struct Staging {
+    dir: std::path::PathBuf,
+    current: Option<Text>,
+    unchanged: bool,
     files: Vec<NamedTempFile>,
     items: Vec<PrfItem>,
 }
 
-impl Staging<'_> {
+impl Staging {
     fn write(&mut self, prefix: &str, body: &str) -> Result<Text> {
         let mut file = tempfile::Builder::new()
             .prefix(prefix)
             .rand_bytes(16)
             .suffix(if prefix == "s" { ".js" } else { ".yaml" })
-            .tempfile_in(self.dir)?;
+            .tempfile_in(&self.dir)?;
         file.write_all(body.as_bytes())?;
         file.as_file().sync_all()?;
         let name = file
@@ -85,6 +87,7 @@ impl Staging<'_> {
                 item.extra = existing.and_then(|i| i.extra);
                 item.updated = existing.and_then(|i| i.updated);
                 item.home = existing.and_then(|i| i.home.clone());
+                item.download_failure = existing.filter(|i| i.url == item.url).and_then(|i| i.download_failure);
                 option.allow_auto_update = Some(false);
                 option.user_agent = user_agent.as_deref().map(Into::into);
                 option.with_proxy = *with_proxy;
@@ -100,20 +103,66 @@ impl Staging<'_> {
 }
 
 impl SubscriptionSnapshot {
-    /// New files are unreferenced until profiles.yaml is atomically replaced. A failed
-    /// write drops the temporary files and leaves the previous list and bodies intact.
-    pub(crate) fn restore(&self, root: &Path) -> Result<IProfiles> {
-        let old = read_profiles(root)?;
-        let items = old.items.as_deref().context("Subscription list unavailable")?;
-        if Self::capture(root)?.fingerprint()? == self.fingerprint()? {
-            return Ok(old);
+    /// The caller holds PROFILE_WRITE_LOCK until it installs the returned profiles in the draft.
+    pub(crate) async fn restore_with_downloads(&self, root: &Path) -> Result<IProfiles> {
+        let snapshot = self.clone();
+        let root = root.to_owned();
+        let mut stage = tokio::task::spawn_blocking(move || snapshot.prepare(&root)).await??;
+        if !stage.unchanged {
+            let mut items = std::mem::take(&mut stage.items);
+            for item in &mut items {
+                let Some(url) = item.url.as_deref() else { continue };
+                // A previous failed download waits for an explicit manual refresh.
+                if item.download_failure.is_some() {
+                    continue;
+                }
+                match PrfItem::download(url, None, None, item.option.as_ref()).await {
+                    Ok(download) => {
+                        let body = download.file_data.context("Missing subscription body")?;
+                        let (next, file) = tokio::task::spawn_blocking(move || {
+                            let file = stage.write("R", &body)?;
+                            Ok::<_, anyhow::Error>((stage, file))
+                        })
+                        .await??;
+                        stage = next;
+                        item.file = Some(file);
+                        item.updated = download.updated;
+                        item.home = download.home;
+                        item.extra = download.extra;
+                    }
+                    Err(err) => {
+                        item.download_failure = Some(if err.is::<crate::utils::network::SubscriptionTooLarge>() {
+                            DownloadFailure::TooLarge
+                        } else {
+                            DownloadFailure::Unavailable
+                        });
+                    }
+                }
+            }
+            stage.items = items;
         }
-        let dir = root.join("profiles");
+        tokio::task::spawn_blocking(move || stage.commit()).await?
+    }
+
+    #[cfg(test)]
+    pub(crate) fn restore(&self, root: &Path) -> Result<IProfiles> {
+        self.prepare(root)?.commit()
+    }
+
+    fn prepare(&self, root: &Path) -> Result<Staging> {
+        let old = read_profiles(root)?;
+        let items = old.items.context("Subscription list unavailable")?;
         let mut stage = Staging {
-            dir: &dir,
+            dir: root.join("profiles"),
+            current: old.current,
+            unchanged: Self::capture(root)?.fingerprint()? == self.fingerprint()?,
             items: Vec::new(),
             files: Vec::new(),
         };
+        if stage.unchanged {
+            stage.items = items;
+            return Ok(stage);
+        }
         stage.extension(
             "merge",
             Some(self.merge.as_deref().unwrap_or(tmpl::ITEM_MERGE)),
@@ -126,7 +175,6 @@ impl SubscriptionSnapshot {
         )?;
         let reserved: std::collections::HashSet<_> = self.subscriptions.iter().map(|s| s.uid.as_str()).collect();
         let mut restored = std::collections::HashSet::new();
-        let mut first = None;
         for entry in &self.subscriptions {
             let kind = match entry.content.source {
                 Source::Local(_) => "local",
@@ -154,12 +202,36 @@ impl SubscriptionSnapshot {
             let uid = existing.and_then(|i| i.uid.as_deref()).unwrap_or(&entry.uid);
             stage.profile(uid, &entry.content, existing)?;
             restored.insert(uid);
-            first.get_or_insert_with(|| Text::from(uid));
         }
-        let current = old.current.filter(|id| restored.contains(id.as_str())).or(first);
+        Ok(stage)
+    }
+}
+
+impl Staging {
+    /// New files are unreferenced until profiles.yaml is atomically replaced.
+    fn commit(self) -> Result<IProfiles> {
+        if self.unchanged {
+            return Ok(IProfiles {
+                current: self.current,
+                items: Some(self.items),
+            });
+        }
+        let root = self.dir.parent().context("Missing app directory")?;
+        let mut usable = self
+            .items
+            .iter()
+            .filter(|i| {
+                matches!(i.itype.as_deref(), Some("local" | "remote"))
+                    && i.file.as_deref().is_some_and(|name| self.dir.join(name).is_file())
+            })
+            .filter_map(|i| i.uid.as_ref());
+        let current = self
+            .current
+            .filter(|id| usable.clone().any(|uid| uid == id))
+            .or_else(|| usable.next().cloned());
         let profiles = IProfiles {
             current,
-            items: Some(stage.items),
+            items: Some(self.items),
         };
         let mut manifest = NamedTempFile::new_in(root)?;
         serde_yaml_ng::to_writer(&mut manifest, &profiles)?;
@@ -169,7 +241,7 @@ impl SubscriptionSnapshot {
                 let _ = fs::remove_file(file);
             }
         });
-        for file in stage.files {
+        for file in self.files {
             let (_, path) = file.keep()?;
             created.push(path);
         }

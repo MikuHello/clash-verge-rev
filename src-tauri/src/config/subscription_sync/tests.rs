@@ -308,3 +308,209 @@ fn locked_manifest_rolls_back_staged_profile_changes() -> Result<()> {
     assert!(SubscriptionSnapshot::capture(root)?.is_empty());
     Ok(())
 }
+
+use crate::config::{PrfItem, PrfOption};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+/// A loopback source. Switch it to a valid response for manual retry.
+struct Server {
+    url: String,
+    requests: Arc<AtomicUsize>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+const LIMIT: usize = 4_194_304;
+const REALITY: &str = "proxies:
+  - name: example
+    type: vless
+    server: 127.0.0.1
+    port: 443
+    uuid: 1a2b3c4d-1111-4222-8333-111111111111
+    tls: true
+    servername: example.invalid
+    client-fingerprint: chrome
+    reality-opts: {public-key: AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE, short-id: 1234e123}
+";
+
+async fn source(len: usize, declared: bool) -> Result<Server> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let url = format!("http://{}/sub", listener.local_addr()?);
+    let requests = Arc::new(AtomicUsize::new(0));
+    let count = requests.clone();
+    let task = tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            let mut request = [0; 4096];
+            if socket.read(&mut request).await.is_err() {
+                continue;
+            }
+            let n = count.fetch_add(1, Ordering::Relaxed);
+            let size = if n == 0 { len } else { REALITY.len() };
+            let length = if declared {
+                format!("Content-Length: {size}\r\n")
+            } else {
+                String::new()
+            };
+            let header = format!("HTTP/1.1 200 OK\r\n{length}Connection: close\r\n\r\n");
+            let mut body = REALITY.as_bytes().to_vec();
+            body.resize(size, b' ');
+            let _ = socket.write_all(header.as_bytes()).await;
+            let _ = socket.write_all(&body).await;
+        }
+    });
+    Ok(Server { url, requests, task })
+}
+
+#[tokio::test]
+async fn remote_import_counts_bytes_even_without_content_length() -> Result<()> {
+    let option = PrfOption {
+        merge: Some("m".into()),
+        script: Some("s".into()),
+        rules: Some("r".into()),
+        groups: Some("g".into()),
+        proxies: Some("p".into()),
+        user_agent: Some("custom".into()),
+        timeout_seconds: Some(9),
+        with_proxy: Some(false),
+        self_proxy: Some(false),
+        danger_accept_invalid_certs: Some(false),
+        allow_auto_update: Some(false),
+        ..Default::default()
+    };
+    for declared in [false, true] {
+        let large = source(LIMIT + 1, declared).await?;
+        let err = PrfItem::from_url(&large.url, None, None, Some(&option))
+            .await
+            .err()
+            .context("oversized import accepted")?;
+        assert!(err.to_string().contains("4 MiB"));
+        assert_eq!(large.requests.load(Ordering::Relaxed), 1);
+        let exact = source(LIMIT, declared).await?;
+        let imported = PrfItem::from_url(&exact.url, None, None, Some(&option)).await?;
+        assert_eq!(imported.option.as_ref(), Some(&option));
+        let profile = imported.file_data.context("missing downloaded profile")?;
+        assert_eq!(profile.len(), LIMIT);
+        let dir = tempdir()?;
+        let file = dir.path().join("remote.yaml");
+        fs::write(&file, profile.as_bytes())?;
+        let config = crate::utils::help::read_mapping(&file).await?;
+        if let Some(core) = std::env::var_os("MIHOMO_STABLE") {
+            let runtime = dir.path().join("runtime.yaml");
+            fs::write(&runtime, serde_yaml_ng::to_string(&config)?)?;
+            let status = std::process::Command::new(core)
+                .args(["-t", "-d"])
+                .arg(dir.path())
+                .arg("-f")
+                .arg(runtime)
+                .status()?;
+            assert!(status.success());
+        }
+        assert_eq!(config["proxies"][0]["reality-opts"]["short-id"], "1234e123");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn restore_keeps_failed_subscriptions_and_uses_the_first_available_cache() -> Result<()> {
+    let large = source(LIMIT + 1, false).await?;
+    let exact = source(LIMIT, true).await?;
+    let offline = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+    let unavailable = format!("http://{}/unreachable", offline.local_addr()?);
+    drop(offline);
+    let a = sample()?;
+    let list = a.path().join("profiles.yaml");
+    let yaml = fs::read_to_string(&list)?
+        .replace("https://example.invalid/sub", &large.url)
+        .replace("with_proxy: true", "with_proxy: false")
+        .replace("current: R1", &format!("- {{uid: R3, type: remote, url: {}, file: remote3.yaml}}\n- {{uid: R4, type: remote, url: {unavailable}, file: R4.yaml}}\ncurrent: R1",exact.url));
+    fs::write(&list, yaml)?;
+    let snapshot = SubscriptionSnapshot::capture(a.path())?;
+    let target = device()?;
+    let root = target.path();
+    let profiles = snapshot.restore_with_downloads(root).await?;
+    assert_eq!(profiles.current.as_deref(), Some("L2"));
+    let path = |uid: &str| -> Result<std::path::PathBuf> {
+        Ok(root
+            .join("profiles")
+            .join(profiles.get_item(uid)?.file.as_deref().context("missing file name")?))
+    };
+    assert!(!path("R1")?.exists() && !path("R4")?.exists());
+    let config = crate::utils::help::read_mapping(&path("R3")?).await?;
+    assert_eq!(config["proxies"][0]["reality-opts"]["short-id"], "1234e123");
+    assert_eq!(fs::metadata(path("R3")?)?.len(), 4_194_304);
+    let restart: crate::config::IProfiles = serde_yaml_ng::from_slice(&fs::read(root.join("profiles.yaml"))?)?;
+    for (uid, reason) in [("R1", "too_large"), ("R4", "unavailable")] {
+        assert_eq!(
+            serde_json::to_value(restart.get_item(uid)?)?["download_failure"],
+            reason
+        );
+    }
+    assert_eq!(
+        SubscriptionSnapshot::capture(root)?.fingerprint()?,
+        snapshot.fingerprint()?
+    );
+    snapshot.restore_with_downloads(root).await?;
+    assert_eq!(large.requests.load(Ordering::Relaxed), 1);
+    assert_eq!(exact.requests.load(Ordering::Relaxed), 1);
+    let draft = clash_verge_draft::Draft::new(restart);
+    crate::feat::refresh_subscription(&draft, root, "R1", None).await?;
+    assert_eq!(large.requests.load(Ordering::Relaxed), 2);
+    assert!(draft.data_arc().get_item("R1")?.download_failure.is_none());
+    assert_eq!(fs::read_to_string(path("R1")?)?, REALITY);
+    assert_eq!(
+        SubscriptionSnapshot::capture(root)?.fingerprint()?,
+        snapshot.fingerprint()?
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn manual_refresh_keeps_the_current_cache_on_limit_and_clears_failure_on_retry() -> Result<()> {
+    let server = source(LIMIT + 1, true).await?;
+    let a = sample()?;
+    let b = sample()?;
+    for device in [&a, &b] {
+        let list = device.path().join("profiles.yaml");
+        let yaml = fs::read_to_string(&list)?
+            .replace("https://example.invalid/sub", &server.url)
+            .replace("with_proxy: true", "with_proxy: false");
+        fs::write(&list, yaml)?;
+    }
+    fs::write(a.path().join("profiles/r3.yaml"), "prepend: [updated]")?;
+    let root = b.path();
+    let cache = root.join("profiles/R1.yaml");
+    fs::write(&cache, "proxies: [cached]")?;
+    let snapshot = SubscriptionSnapshot::capture(a.path())?;
+    let profiles = snapshot.restore_with_downloads(root).await?;
+    assert_eq!(profiles.current.as_deref(), Some("R1"));
+    assert_eq!(fs::read_to_string(&cache)?, "proxies: [cached]");
+    assert!(profiles.get_item("R1")?.download_failure.is_some());
+    let draft = clash_verge_draft::Draft::new(profiles);
+    server.requests.store(0, Ordering::Relaxed);
+    let error = crate::feat::refresh_subscription(&draft, root, "R1", None)
+        .await
+        .err()
+        .context("oversized update accepted")?;
+    assert!(error.to_string().contains("4 MiB"));
+    assert_eq!(server.requests.load(Ordering::Relaxed), 1);
+    assert_eq!(fs::read_to_string(&cache)?, "proxies: [cached]");
+    crate::feat::refresh_subscription(&draft, root, "R1", None).await?;
+    let restored: crate::config::IProfiles = serde_yaml_ng::from_slice(&fs::read(root.join("profiles.yaml"))?)?;
+    assert!(restored.get_item("R1")?.download_failure.is_none());
+    let config = crate::utils::help::read_mapping(&cache).await?;
+    assert_eq!(config["proxies"][0]["reality-opts"]["short-id"], "1234e123");
+    assert_eq!(
+        SubscriptionSnapshot::capture(root)?.fingerprint()?,
+        snapshot.fingerprint()?
+    );
+    Ok(())
+}
