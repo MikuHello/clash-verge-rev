@@ -48,7 +48,8 @@ pub fn use_tun(mut config: Mapping, enable: bool) -> Mapping {
         revise!(config, "dns", dns_val);
     }
 
-    // Mihomo uses the empty string for the platform default (Auto).
+    // Auto passes an empty dns-mode to Mihomo.
+    // https://github.com/MetaCubeX/mihomo/blob/af0c8cd6fe314e01cad8bb6bfbe3df717262a1a0/listener/sing_tun/server.go#L277-L282
     if !tun_val.contains_key("dns-mode") {
         revise!(tun_val, "dns-mode", "");
     }
