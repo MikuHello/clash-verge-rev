@@ -569,12 +569,19 @@ async fn malformed_subscription_cannot_replace_an_active_cache() -> Result<()> {
     let cache = root.join("profiles/R1.yaml");
     fs::write(&cache, REALITY)?;
     let draft = clash_verge_draft::Draft::new(serde_yaml_ng::from_str(&yaml)?);
-    assert!(
-        crate::feat::refresh_subscription(&draft, root, "R1", None)
-            .await
-            .is_err()
-    );
-    assert_eq!(server.requests.load(Ordering::Relaxed), 1);
+    let mut routes = Vec::new();
+    let result = crate::feat::refresh_subscription_with(&draft, root, "R1", None, async |url, request| {
+        let clash = request.self_proxy.unwrap_or(false);
+        let system = request.with_proxy.unwrap_or(false);
+        routes.push((clash, system));
+        if clash || system {
+            anyhow::bail!("proxy unavailable");
+        }
+        PrfItem::download(url, None, None, Some(request)).await
+    })
+    .await;
+    assert!(result.is_err());
+    assert_eq!(routes, [(false, false), (true, false), (false, true)]);
     assert_eq!(fs::read_to_string(cache)?, REALITY);
     Ok(())
 }
