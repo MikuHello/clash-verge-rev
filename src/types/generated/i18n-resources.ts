@@ -290,7 +290,6 @@ export interface TranslationResources {
             includeAllProviders: string
             includeAllProxies: string
             interfaceName: string
-            interval: string
             maxFailedTimes: string
             name: string
             provider: string
