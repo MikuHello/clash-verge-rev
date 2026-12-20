@@ -96,11 +96,13 @@
       "system": "系统"
     },
     "clash": {
+      "confirmDnsOverride": "当前订阅包含节点解析或域名解析策略。使用本机 DNS 设置将覆盖这些策略，可能导致节点无法连接。是否仍要为此订阅启用 DNS 覆写？",
+      "dnsOverrideDisabled": "订阅的 DNS 策略已改变，已为该订阅关闭 DNS 覆写。请在设置中检查后重新启用。",
       "title": "Clash 设置",
       "form": {
         "fields": {
           "allowLan": "局域网连接",
-          "dnsOverwrite": "DNS 覆写",
+          "dnsOverwrite": "DNS 覆写（当前订阅）",
           "ipv6": "IPv6",
           "unifiedDelay": "统一延迟",
           "logLevel": "日志等级",
@@ -489,11 +491,13 @@
         "routeExcludeAddress": "排除自定义网段",
         "strictRoute": "严格路由",
         "autoDetectInterface": "自动选择流量出口接口",
+        "dnsMode": "DNS 模式",
         "dnsHijack": "DNS 劫持",
         "mtu": "最大传输单元",
         "autoRedirect": "自动重定向"
       },
       "tooltips": {
+        "dnsMode": "Auto 使用平台默认行为。Disabled 不设置系统 DNS。Native 使用 TUN 地址。Hijack 还会拦截其他网卡的 53 端口流量，Windows 需启用严格路由，Linux 需启用自动重定向。",
         "dnsHijack": "多个 DNS 服务器请使用 , 分隔",
         "autoRedirect": "自动配置 nftables/iptables 的 TCP 重定向"
       },

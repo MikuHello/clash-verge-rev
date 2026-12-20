@@ -1093,6 +1093,7 @@ export interface TranslationResources {
             autoRoute: string
             device: string
             dnsHijack: string
+            dnsMode: string
             mtu: string
             routeExcludeAddress: string
             stack: string
@@ -1107,6 +1108,7 @@ export interface TranslationResources {
           tooltips: {
             autoRedirect: string
             dnsHijack: string
+            dnsMode: string
           }
         }
         update: {
@@ -1158,6 +1160,8 @@ export interface TranslationResources {
           system: string
         }
         clash: {
+          confirmDnsOverride: string
+          dnsOverrideDisabled: string
           form: {
             fields: {
               allowLan: string

@@ -70,7 +70,7 @@ pub struct IVerge {
 
     pub enable_bypass_check: Option<bool>,
 
-    /// enable dns settings - this controls whether dns_config.yaml is applied
+    /// Legacy default for profiles without a device-local DNS choice.
     pub enable_dns_settings: Option<bool>,
 
     pub use_default_bypass: Option<bool>,
@@ -450,7 +450,6 @@ impl IVerge {
         patch!(tray_inline_outbound_modes);
         patch!(enable_auto_light_weight_mode);
         patch!(auto_light_weight_minutes);
-        patch!(enable_dns_settings);
         patch!(home_cards);
         patch!(enable_external_controller);
     }
