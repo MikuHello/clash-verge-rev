@@ -136,20 +136,6 @@ async function saveHashCache(cache) {
     log_debug('Failed to save hash cache:', err.message)
   }
 }
-async function hasFileChanged(filePath, targetPath) {
-  if (FORCE) return true
-  if (!fs.existsSync(targetPath)) return true
-  const hashCache = await loadHashCache()
-  const sourceHash = await calculateFileHash(filePath)
-  const targetHash = await calculateFileHash(targetPath)
-  if (!sourceHash || !targetHash) return true
-  const cacheKey = targetPath
-  const cachedHash = hashCache[cacheKey]
-  if (cachedHash === sourceHash && sourceHash === targetHash) {
-    return false
-  }
-  return true
-}
 async function updateHashCache(targetPath) {
   const hashCache = await loadHashCache()
   const hash = await calculateFileHash(targetPath)
@@ -361,11 +347,11 @@ async function resolveSidecar(binInfo) {
 }
 
 async function resolveResource(binInfo) {
-  const { file, downloadURL, localPath, dir } = binInfo
+  const { file, downloadURL, dir } = binInfo
   const baseDir = dir ?? RESOURCES_DIR
   const targetPath = path.join(baseDir, file)
 
-  if (!FORCE && fs.existsSync(targetPath) && !downloadURL && !localPath) {
+  if (!FORCE && fs.existsSync(targetPath) && !downloadURL) {
     log_success(`"${file}" already exists, skipping`)
     return
   }
@@ -378,16 +364,6 @@ async function resolveResource(binInfo) {
     await fsp.mkdir(baseDir, { recursive: true })
     await downloadFile(downloadURL, targetPath)
     await updateHashCache(targetPath)
-  }
-
-  if (localPath) {
-    if (!(await hasFileChanged(localPath, targetPath))) {
-      return
-    }
-    await fsp.mkdir(baseDir, { recursive: true })
-    await fsp.copyFile(localPath, targetPath)
-    await updateHashCache(targetPath)
-    log_success(`Copied file: ${file}`)
   }
 
   log_success(`${file} finished`)
@@ -581,12 +557,6 @@ const resolveEnableLoopback = () =>
     downloadURL: `https://github.com/Kuingsmile/uwp-tool/releases/download/latest/enableLoopback.exe`,
   })
 
-const resolveUnSetDnsScript = () =>
-  resolveResource({
-    file: 'unset_dns.sh',
-    localPath: path.join(cwd, 'scripts/unset_dns.sh'),
-  })
-
 const tasks = [
   {
     name: 'verge-mihomo',
@@ -611,12 +581,6 @@ const tasks = [
     retry: 5,
     unixOnly: platform === 'linux' || platform === 'darwin',
   },
-  {
-    name: 'unset_dns_script',
-    func: resolveUnSetDnsScript,
-    retry: 5,
-    macosOnly: true,
-  },
 ]
 
 async function runTask() {
@@ -624,7 +588,6 @@ async function runTask() {
   if (!task) return
   if (task.unixOnly && platform === 'win32') return runTask()
   if (task.winOnly && platform !== 'win32') return runTask()
-  if (task.macosOnly && platform !== 'darwin') return runTask()
   if (task.linuxOnly && platform !== 'linux') return runTask()
 
   for (let i = 0; i < task.retry; i++) {
