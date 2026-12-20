@@ -222,7 +222,6 @@ impl SubscriptionSnapshot {
 }
 
 impl Staging {
-    /// New files are unreferenced until profiles.yaml is atomically replaced.
     fn commit(self) -> Result<IProfiles> {
         if self.unchanged {
             return Ok(IProfiles {

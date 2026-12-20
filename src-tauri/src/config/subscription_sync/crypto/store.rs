@@ -1,5 +1,4 @@
-//! Separate files protect against a copy of the application directory alone.
-//! Processes with access to both files as the same user can recover the credentials.
+//! Anyone who can read both the local key and the encrypted record can recover the credentials.
 use super::{SyncCredentials, decrypt, encrypt};
 use anyhow::{Context as _, Result, ensure};
 use std::{
