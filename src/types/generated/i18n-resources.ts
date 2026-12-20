@@ -845,18 +845,6 @@ export interface TranslationResources {
             selectTarget: string
             viewHistory: string
           }
-          auto: {
-            changeHelper: string
-            changeLabel: string
-            intervalLabel: string
-            options: {
-              days: string
-              hours: string
-            }
-            scheduleHelper: string
-            scheduleLabel: string
-            title: string
-          }
           fields: {
             info: string
             username: string
@@ -895,6 +883,14 @@ export interface TranslationResources {
             webdavRefreshFailed: string
             webdavRefreshSuccess: string
             webdavUrlRequired: string
+          }
+          scope: {
+            full: string
+            pending: string
+            protected: string
+            restoreFull: string
+            restoreSettings: string
+            settings: string
           }
           table: {
             actions: string
