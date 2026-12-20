@@ -64,6 +64,7 @@ pub async fn switch_proxy_node(group_name: &str, proxy_name: &str) {
         Ok(_) => {
             logging!(info, Type::Tray, "代理切换回退成功: {} -> {}", group_name, proxy_name);
             record_switched_node(group_name, proxy_name).await;
+            handle::Handle::refresh_proxy_config();
             let _ = tray::Tray::global().update_menu().await;
         }
         Err(err) => {

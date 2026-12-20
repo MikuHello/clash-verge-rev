@@ -26,7 +26,6 @@ export const useLayoutEvents = (
       {
         'verge://refresh-clash-config': () => {
           revalidateKeys([
-            'getProxyView',
             'getVersion',
             'getClashConfig',
             'getDnsOverride',
