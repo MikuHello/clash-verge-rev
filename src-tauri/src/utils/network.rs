@@ -254,26 +254,6 @@ impl NetworkManager {
         self.build_client(proxy_url, headers, accept_invalid_certs, timeout_secs, tls_root_mode)
     }
 
-    pub async fn get(
-        &self,
-        url: &str,
-        proxy_type: ProxyType,
-        timeout_secs: Option<u64>,
-        user_agent: Option<String>,
-        accept_invalid_certs: bool,
-    ) -> Result<HttpResponse> {
-        let response = self
-            .send_get(url, proxy_type, timeout_secs, user_agent, accept_invalid_certs)
-            .await?;
-        let status = response.status();
-        let headers = response.headers().to_owned();
-        let body = response
-            .text()
-            .await
-            .map_err(|e| Self::context_reqwest_error(e, "Failed to read response body"))?;
-        Ok(HttpResponse::new(status, headers, body.into()))
-    }
-
     pub async fn get_subscription(
         &self,
         url: &str,
