@@ -217,7 +217,7 @@ impl Sync {
                 State::Waiting
             });
         }
-        let (local, hash) = {
+        let (mut local, hash) = {
             let _profile = PROFILE_WRITE_LOCK.lock().await;
             self.capture().await?
         };
@@ -301,6 +301,19 @@ impl Sync {
                         .conflict
                         .as_ref()
                         .is_some_and(|pending| pending.local == hash && pending.version == remote.version);
+                // Gist PATCH cannot compare-and-swap. A conflicting writer may have
+                // verified success before this write. Protect that device on its next read too.
+                let raced = snapshot.parent.is_some()
+                    && snapshot.parent != remote.previous
+                    && binding.version.as_ref() != Some(&remote.version);
+                if raced && !confirm {
+                    binding.conflict = Some(Conflict {
+                        local: hash,
+                        version: remote.version,
+                    });
+                    self.save(&binding)?;
+                    return Ok(State::Conflict);
+                }
                 let automatic = !resolving && binding.conflict.is_none();
                 if cloud_hash == hash {
                     remote
@@ -316,6 +329,7 @@ impl Sync {
                 } else if (confirm && !pull)
                     || (automatic && base.map_or_else(|| snapshot.is_empty(), |base| base == cloud_hash))
                 {
+                    local.parent = Some(remote.version.clone());
                     let cipher = credentials.seal(&local).map_err(|_| State::Local)?;
                     let head = api.read(&remote.id).await?;
                     if head.version != remote.version || head.body != remote.body {
@@ -327,7 +341,17 @@ impl Sync {
                         self.save(&binding)?;
                         return Ok(State::Conflict);
                     }
-                    api.update(&head, &cipher).await?
+                    let written = api.update(&head, &cipher).await?;
+                    if written.previous.as_ref() != Some(&head.version) {
+                        // Leave the old baseline intact. Both ciphertexts remain in Gist history.
+                        binding.conflict = Some(Conflict {
+                            local: hash,
+                            version: written.version,
+                        });
+                        self.save(&binding)?;
+                        return Ok(State::Conflict);
+                    }
+                    written
                 } else {
                     binding.conflict = Some(Conflict {
                         local: hash,
