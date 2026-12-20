@@ -128,7 +128,6 @@ export const BackupHistoryViewer = ({
         ? parsedFromName
         : parsedFromModified
 
-      // WebDAV lists names only. Read the actual archive before asking for confirmation.
       const legacy =
         /^(windows|linux|macos)-backup-\d{4}-\d{2}-\d{2}_\d{2}-\d{2}-\d{2}(-auto-.+)?\.zip$/i.test(
           filename,
