@@ -164,7 +164,6 @@
         "provider": "Use Provider",
         "healthCheckUrl": "Health Check Url",
         "expectedStatus": "Expected Status",
-        "interval": "Interval",
         "maxFailedTimes": "Max Failed Times",
         "interfaceName": "Interface Name",
         "routingMark": "Routing Mark",
