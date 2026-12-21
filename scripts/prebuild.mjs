@@ -205,7 +205,6 @@ async function resolveSidecar() {
   )
   await fsp.mkdir(SIDECAR_DIR, { recursive: true })
 
-  // Only reuse an archive when it still matches the upstream release digest.
   const cached = path.join(TEMP_DIR, archive.zipFile)
   if (FORCE || `sha256:${await calculateFileHash(cached)}` !== archive.digest) {
     await downloadFile(archive.downloadURL, cached)
