@@ -365,19 +365,29 @@ impl NetworkManager {
             anyhow::bail!("request failed with status {status}");
         }
 
+        Self::read_bounded_body(&mut response, max_bytes)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("response exceeded the {max_bytes} byte limit"))
+    }
+
+    /// Returns None when the decoded body exceeds the limit.
+    pub(crate) async fn read_bounded_body(
+        response: &mut reqwest::Response,
+        max_bytes: usize,
+    ) -> Result<Option<Vec<u8>>> {
         let mut body = Vec::new();
         while let Some(chunk) = response
             .chunk()
             .await
             .map_err(|e| Self::context_reqwest_error(e, "Failed to read response body"))?
         {
-            if body.len() + chunk.len() > max_bytes {
-                anyhow::bail!("response exceeded the {max_bytes} byte limit");
+            if chunk.len() > max_bytes - body.len() {
+                return Ok(None);
             }
             body.extend_from_slice(&chunk);
         }
 
-        Ok(body)
+        Ok(Some(body))
     }
 
     /// Downloads a binary body, mirroring the TLS fallback of [`Self::get`].
