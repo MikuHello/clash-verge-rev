@@ -40,6 +40,7 @@ pub(crate) enum Action {
     #[serde(skip)]
     Startup,
     Status,
+    Sync,
     Unbind,
     Pull,
     Push,

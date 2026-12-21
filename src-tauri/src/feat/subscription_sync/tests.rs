@@ -133,6 +133,43 @@ fn bind() -> Action {
 }
 
 #[tokio::test]
+async fn manual_sync_uploads_local_changes_but_never_resolves_a_conflict() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (url, server) = github().await?;
+    let a = device(&temp.path().join("a"), &url)?;
+    let b = device(&temp.path().join("b"), &url)?;
+    edit(&a, "custom: first")?;
+    assert_eq!(a.execute(bind()).await.state, State::Synced);
+    assert_eq!(b.execute(bind()).await.state, State::Synced);
+    edit(&a, "custom: cloud")?;
+    assert_eq!(a.execute(Action::Sync).await.state, State::Synced);
+    edit(&b, "custom: local")?;
+    assert_eq!(b.execute(Action::Sync).await.state, State::Conflict);
+    assert_eq!(b.execute(Action::Sync).await.state, State::Conflict);
+    assert_eq!(read_merge(&b)?, "custom: local");
+    assert_eq!(server.lock().unwrap().writes.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn manual_sync_checks_for_cloud_changes_even_when_local_is_unchanged() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let (url, server) = github().await?;
+    let a = device(&temp.path().join("a"), &url)?;
+    let b = device(&temp.path().join("b"), &url)?;
+    edit(&a, "custom: first")?;
+    assert_eq!(a.execute(bind()).await.state, State::Synced);
+    assert_eq!(b.execute(bind()).await.state, State::Synced);
+    edit(&a, "custom: second")?;
+    assert_eq!(a.execute(Action::Changed).await.state, State::Synced);
+    let action = serde_json::from_str(r#"{"kind":"sync"}"#)?;
+    assert_eq!(b.execute(action).await.state, State::Synced);
+    assert_eq!(read_merge(&b)?, "custom: second");
+    assert_eq!(server.lock().unwrap().writes.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
 async fn secret_gist_restores_another_device_without_echo_or_plaintext() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let (url, server) = github().await?;
