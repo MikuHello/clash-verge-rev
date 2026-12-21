@@ -266,17 +266,9 @@ impl NetworkManager {
         let mut response = self
             .send_get(url, proxy_type, timeout_secs, user_agent, accept_invalid_certs)
             .await?;
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| Self::context_reqwest_error(e, "Failed to read response body"))?
-        {
-            if chunk.len() > LIMIT - body.len() {
-                return Err(SubscriptionTooLarge.into());
-            }
-            body.extend_from_slice(&chunk);
-        }
+        let body = Self::read_bounded_body(&mut response, LIMIT)
+            .await?
+            .ok_or(SubscriptionTooLarge)?;
         Ok(HttpResponse::new(
             response.status(),
             response.headers().to_owned(),
