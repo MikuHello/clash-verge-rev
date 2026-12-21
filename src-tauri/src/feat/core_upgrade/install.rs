@@ -82,7 +82,6 @@ fn publish(staged: &Path, target: &Path) -> Result<()> {
         .with_context(|| format!("failed to move the running core aside from {}", target.display()))?;
 
     if let Err(error) = std::fs::rename(staged, target) {
-        // Say where the old core went when it cannot be put back either.
         return match std::fs::rename(&displaced, target) {
             Ok(()) => Err(error).with_context(|| format!("failed to publish the core to {}", target.display())),
             Err(restore) => Err(error).with_context(|| {
