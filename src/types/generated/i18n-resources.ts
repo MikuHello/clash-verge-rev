@@ -1090,27 +1090,41 @@ export interface TranslationResources {
           title: string
         }
         subscriptionSync: {
+          backupNote: string
           choose: string
           confirm: string
           conflict: string
+          conflictLabel: string
           connect: string
           decrypt: string
           description: string
+          disconnecting: string
+          getToken: string
           incomplete: string
           later: string
           local: string
           missing: string
           offline: string
+          openFailed: string
+          overwrite: string
           partial: string
           password: string
           pull: string
+          pullInfo: string
+          pullTitle: string
           push: string
+          pushInfo: string
+          pushTitle: string
           remove: string
           removeInfo: string
+          scope: string
           storage: string
+          sync: string
           synced: string
+          syncing: string
           title: string
           token: string
+          tokenHint: string
           unbound: string
           verify: string
           waiting: string

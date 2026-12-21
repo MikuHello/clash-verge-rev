@@ -1,9 +1,18 @@
-import { Alert, Button, Stack, TextField, Typography } from '@mui/material'
+import {
+  Alert,
+  Button,
+  FormHelperText,
+  Stack,
+  TextField,
+  Typography,
+} from '@mui/material'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BaseDialog } from '@/components/base/base-dialog'
+import { TooltipIcon } from '@/components/base/base-tooltip-icon'
+import { openExternalUrl } from '@/utils/open-external-url'
 import { SettingItem } from './setting-comp'
 
 type Label =
@@ -14,7 +23,7 @@ interface Status {
   bound: boolean
 }
 type Action =
-  | { kind: 'status' | 'pull' | 'push' | 'unbind' }
+  | { kind: 'status' | 'sync' | 'pull' | 'push' | 'unbind' }
   | { kind: 'bind'; token: string; password: string; id?: string }
 const request = (action: Action) =>
   invoke<Status>('subscription_sync', { action })
@@ -24,9 +33,15 @@ export function SubscriptionSyncSetting() {
   const label = (key: Label) => t(`settings.modals.subscriptionSync.${key}`)
   const [status, setStatus] = useState<Status>()
   const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [active, setActive] = useState<Action['kind']>()
+  const busy = !!active
+  const [failed, setFailed] = useState(false)
   const [auth, setAuth] = useState(false)
-  const [confirm, setConfirm] = useState(false)
+  const [pending, setPending] = useState<'unbind' | 'push' | 'pull'>()
+  const running = useRef(false)
+  const cancel = () => {
+    if (!running.current) setPending(undefined)
+  }
   const [token, setToken] = useState('')
   const [password, setPassword] = useState('')
   const bound = status?.bound
@@ -35,7 +50,10 @@ export function SubscriptionSyncSetting() {
   useEffect(() => {
     let alive = true
     const subscription = listen<Status>('subscription-sync', ({ payload }) => {
-      if (alive) setStatus(payload)
+      if (alive) {
+        setPending(undefined)
+        setStatus(payload)
+      }
     })
     void subscription
       .then(() => request({ kind: 'status' }))
@@ -52,18 +70,21 @@ export function SubscriptionSyncSetting() {
   }, [])
 
   const clear = () => {
+    setFailed(false)
     setToken('')
     setPassword('')
     setAuth(false)
-    setConfirm(false)
+    setPending(undefined)
   }
   const close = () => {
-    if (busy) return
+    if (running.current || pending) return
     clear()
     setOpen(false)
   }
   const run = async (action: Action) => {
-    setBusy(true)
+    if (running.current || (pending && action.kind !== pending)) return
+    running.current = true
+    setActive(action.kind)
     try {
       const result = await request(action)
       setStatus(result)
@@ -72,7 +93,8 @@ export function SubscriptionSyncSetting() {
       setStatus({ state: 'storage', bound: !!bound, choices: [] })
       clear()
     } finally {
-      setBusy(false)
+      running.current = false
+      setActive(undefined)
     }
   }
   const bind = (id?: string) =>
@@ -83,7 +105,8 @@ export function SubscriptionSyncSetting() {
     <>
       <SettingItem
         label={label('title')}
-        secondary={message}
+        extra={<TooltipIcon title={label('scope')} sx={{ opacity: 0.7 }} />}
+        secondary={conflict ? label('conflictLabel') : undefined}
         onClick={() => setOpen(true)}
       />
       <BaseDialog
@@ -96,48 +119,92 @@ export function SubscriptionSyncSetting() {
         contentSx={{ width: { xs: 340, sm: 480 } }}
       >
         <Stack spacing={2} sx={{ pt: 1 }}>
-          <Typography variant="body2">{label('description')}</Typography>
-          {message && (
-            <Alert
-              severity={
-                status?.state === 'synced'
-                  ? 'success'
-                  : ['waiting', 'unbound'].includes(status?.state ?? '')
-                    ? 'info'
-                    : 'warning'
-              }
-            >
-              {message}
-            </Alert>
+          {!conflict && (
+            <div>
+              <Typography variant="body2">{label('description')}</Typography>
+              <Typography variant="body2">{label('backupNote')}</Typography>
+            </div>
           )}
-          {conflict && !confirm && (
+          {busy ? (
+            <Alert severity="info">
+              {label(active === 'unbind' ? 'disconnecting' : 'syncing')}
+            </Alert>
+          ) : (
+            message && (
+              <Alert
+                severity={
+                  status?.state === 'synced'
+                    ? 'success'
+                    : ['waiting', 'unbound'].includes(status?.state ?? '')
+                      ? 'info'
+                      : 'warning'
+                }
+              >
+                {message}
+              </Alert>
+            )
+          )}
+          {conflict && !auth && (
             <>
               <Button
                 variant="outlined"
                 disabled={busy}
-                onClick={() => run({ kind: 'push' })}
+                onClick={() => setPending('push')}
               >
                 {label('push')}
               </Button>
               <Button
                 variant="outlined"
                 disabled={busy}
-                onClick={() => run({ kind: 'pull' })}
+                onClick={() => setPending('pull')}
               >
                 {label('pull')}
               </Button>
             </>
           )}
-          {status && (!bound || auth) && !confirm && (
+          {status && (!bound || auth) && (
             <>
-              <TextField
-                type="password"
-                disabled={busy}
-                autoComplete="off"
-                label="GitHub Token"
-                value={token}
-                onChange={(e) => setToken(e.target.value)}
-              />
+              <div>
+                <Stack
+                  direction="row"
+                  spacing={1}
+                  sx={{ alignItems: 'center' }}
+                >
+                  <TextField
+                    fullWidth
+                    slotProps={{
+                      htmlInput: {
+                        'aria-describedby': 'subscription-token-help',
+                      },
+                    }}
+                    type="password"
+                    disabled={busy}
+                    autoComplete="off"
+                    label="GitHub Token"
+                    value={token}
+                    onChange={(e) => setToken(e.target.value)}
+                  />
+                  <Button
+                    sx={{ flexShrink: 0, textTransform: 'none' }}
+                    disabled={busy}
+                    onClick={() => {
+                      setFailed(false)
+                      void openExternalUrl(
+                        'https://github.com/settings/tokens/new?scopes=gist&description=Clash%20Verge',
+                      ).catch(() => setFailed(true))
+                    }}
+                  >
+                    {label('getToken')}
+                  </Button>
+                </Stack>
+                <FormHelperText
+                  id="subscription-token-help"
+                  sx={{ textAlign: 'center' }}
+                >
+                  {label('tokenHint')}
+                </FormHelperText>
+              </div>
+              {failed && <Alert severity="error">{label('openFailed')}</Alert>}
               <TextField
                 type="password"
                 disabled={busy}
@@ -155,7 +222,7 @@ export function SubscriptionSyncSetting() {
               ) : (
                 <Button
                   variant="contained"
-                  loading={busy}
+                  loading={active === 'bind'}
                   disabled={!ready}
                   onClick={() => bind()}
                 >
@@ -166,27 +233,48 @@ export function SubscriptionSyncSetting() {
           )}
           {bound && (
             <>
-              {!auth && !confirm && (
+              {!auth && !conflict && (
+                <Button
+                  variant="contained"
+                  loading={active === 'sync'}
+                  disabled={busy}
+                  onClick={() => run({ kind: 'sync' })}
+                >
+                  {label('sync')}
+                </Button>
+              )}
+              {!auth && (
                 <Button disabled={busy} onClick={() => setAuth(true)}>
                   {label('verify')}
                 </Button>
               )}
-              {confirm && (
-                <Typography variant="body2">{label('removeInfo')}</Typography>
-              )}
               <Button
                 disabled={busy}
                 color="error"
-                onClick={() =>
-                  confirm ? run({ kind: 'unbind' }) : setConfirm(true)
-                }
+                onClick={() => setPending('unbind')}
               >
-                {label(confirm ? 'confirm' : 'remove')}
+                {label('remove')}
               </Button>
             </>
           )}
         </Stack>
       </BaseDialog>
+      {pending && (
+        <BaseDialog
+          open
+          title={label(pending === 'unbind' ? 'remove' : `${pending}Title`)}
+          cancelBtn={t('shared.actions.cancel')}
+          okBtn={label(pending === 'unbind' ? 'confirm' : 'overwrite')}
+          loading={busy}
+          onCancel={cancel}
+          onClose={cancel}
+          onOk={() => run({ kind: pending })}
+        >
+          <Typography variant="body2">
+            {label(pending === 'unbind' ? 'removeInfo' : `${pending}Info`)}
+          </Typography>
+        </BaseDialog>
+      )}
     </>
   )
 }
