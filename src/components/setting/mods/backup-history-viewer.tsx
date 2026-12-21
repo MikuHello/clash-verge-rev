@@ -406,18 +406,16 @@ export const BackupHistoryViewer = ({
                         sx={{ wordBreak: 'break-all', fontWeight: 500 }}
                       >
                         {row.filename}
-                        <Typography
-                          component="span"
-                          sx={{ display: 'block' }}
-                          variant="caption"
-                          color="text.secondary"
-                        >
-                          {row.scope ? (
+                        {row.scope && (
+                          <Typography
+                            component="span"
+                            sx={{ display: 'block' }}
+                            variant="caption"
+                            color="text.secondary"
+                          >
                             <BackupScopeLabel scope={row.scope} />
-                          ) : (
-                            t('settings.modals.backup.scope.pending')
-                          )}
-                        </Typography>
+                          </Typography>
+                        )}
                       </Typography>
                     }
                     secondary={

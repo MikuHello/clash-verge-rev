@@ -364,7 +364,6 @@
         "confirmRestore": "Confirm to restore this backup file?"
       },
       "scope": {
-        "pending": "Select Restore to check the contents and scope.",
         "full": "Archive includes settings and profiles, including links and contents.",
         "settings": "Archive contains settings only.",
         "restoreFull": "Restore settings and profiles.",

@@ -582,7 +582,6 @@ export const translationKeys = [
   'settings.modals.backup.messages.webdavRefreshFailed',
   'settings.modals.backup.messages.confirmDelete',
   'settings.modals.backup.messages.confirmRestore',
-  'settings.modals.backup.scope.pending',
   'settings.modals.backup.scope.full',
   'settings.modals.backup.scope.settings',
   'settings.modals.backup.scope.restoreFull',
