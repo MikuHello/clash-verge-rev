@@ -16,18 +16,25 @@ use std::{
     },
     time::Duration,
 };
-use sysproxy::{Autoproxy, GuardMonitor, GuardType, Sysproxy};
+#[cfg(not(windows))]
+use sysproxy::GuardMonitor;
+use sysproxy::{Autoproxy, GuardType, Sysproxy};
+#[cfg(windows)]
+mod lan;
+#[cfg(windows)]
+use lan::GuardMonitor;
 use tokio::sync::Mutex as TokioMutex;
 
+#[cfg(any(not(windows), test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ProxyApplyStep {
     Sysproxy,
     Autoproxy,
 }
 
+#[cfg(any(not(windows), test))]
 const fn proxy_apply_steps(sys_enabled: bool, auto_enabled: bool) -> [ProxyApplyStep; 2] {
-    // Disabling PAC clears WinINET proxy flags on Windows, so pure global
-    // proxy mode must clear PAC before enabling Sysproxy.
+    // Disable the other proxy kind before enabling the requested one.
     if sys_enabled && !auto_enabled {
         [ProxyApplyStep::Autoproxy, ProxyApplyStep::Sysproxy]
     } else {
@@ -173,6 +180,7 @@ where
     first_failure([("global proxy", global), ("PAC", pac)])
 }
 
+#[cfg(not(windows))]
 /// Treats a missing network service as a completed disable: with nothing to write to, the
 /// requested "no proxy" state already holds. Turning a proxy on must still fail.
 fn tolerate_missing_network_service(_enabling: bool, outcome: sysproxy::Result<()>) -> Result<()> {
@@ -187,7 +195,7 @@ fn tolerate_missing_network_service(_enabling: bool, outcome: sysproxy::Result<(
 }
 
 #[cfg(windows)]
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 struct WindowsProxy {
     manual: Option<(std::string::String, std::string::String)>,
     pac: Option<std::string::String>,
@@ -197,57 +205,24 @@ struct WindowsProxy {
 fn release_windows_proxy(
     sys: &Sysproxy,
     auto: &Autoproxy,
-    read: impl FnOnce() -> Result<WindowsProxy>,
-    disable: impl FnOnce() -> Result<()>,
+    read: impl FnOnce() -> Result<(WindowsProxy, u32)>,
+    disable: impl FnOnce(u32) -> Result<()>,
 ) -> Result<()> {
     if !sys.enable && !auto.enable {
         return Ok(());
     }
-    let expected = WindowsProxy {
-        manual: sys
-            .enable
-            .then(|| (format!("{}:{}", sys.host, sys.port), sys.bypass.clone())),
-        pac: auto.enable.then(|| auto.url.clone()),
-    };
-    if read()? != expected {
+    let (current, preference) = read()?;
+    if current != WindowsProxy::target(sys, auto) {
         return Ok(());
     }
-    // WinINET can fail on RAS or notification after changing the LAN.
-    disable().map_err(|error| error.context(SystemProxyStateUnknown))
-}
-
-#[cfg(windows)]
-fn read_windows_proxy() -> Result<WindowsProxy> {
-    use winreg::{RegKey, enums::HKEY_CURRENT_USER};
-
-    // The sysproxy getter reduces multi-protocol settings to one endpoint
-    // and treats registry errors as disabled. Neither proves ownership.
-    let key = RegKey::predef(HKEY_CURRENT_USER)
-        .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings")?;
-    let optional = |name: &str| -> std::io::Result<std::string::String> {
-        match key.get_value(name) {
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(Default::default()),
-            value => value,
-        }
-    };
-    let manual = if key.get_value::<u32, _>("ProxyEnable")? != 0 {
-        Some((key.get_value("ProxyServer")?, optional("ProxyOverride")?))
-    } else {
-        None
-    };
-    let url = optional("AutoConfigURL")?;
-    Ok(WindowsProxy {
-        manual,
-        pac: (!url.is_empty()).then_some(url),
-    })
+    disable(preference).map_err(|error| error.context(SystemProxyStateUnknown))
 }
 
 #[cfg(windows)]
 async fn disable_all_proxies(sys: Sysproxy, auto: Autoproxy) -> Result<()> {
     tokio::task::spawn_blocking(move || {
-        // Both Windows setters clear the same WinINET flags. Only write once.
-        release_windows_proxy(&sys, &auto, read_windows_proxy, || {
-            Ok(Sysproxy::default().set_system_proxy()?)
+        release_windows_proxy(&sys, &auto, WindowsProxy::read, |preference| {
+            WindowsProxy::default().set(preference)
         })
     })
     .await?
@@ -416,7 +391,7 @@ impl Sysopt {
         logging!(info, Type::Core, "Starting system proxy guard...");
         {
             let guard = self.access_guard();
-            if !guard.read().start() {
+            if !guard.write().start() {
                 logging!(
                     warn,
                     Type::Core,
@@ -452,7 +427,7 @@ impl Sysopt {
     fn recover_guard_after_failure(&self, state: AuthoritativeState, was_running: bool) {
         match state {
             AuthoritativeState::Unchanged if was_running => {
-                let restarted = self.access_guard().read().start();
+                let restarted = self.access_guard().write().start();
                 if !restarted {
                     logging!(
                         warn,
@@ -582,6 +557,7 @@ impl Sysopt {
             return Ok(());
         }
 
+        #[cfg(not(windows))]
         let apply_steps = proxy_apply_steps(sys.enable, auto.enable);
 
         // Windows compensation must check the attempted target before clearing.
@@ -595,6 +571,10 @@ impl Sysopt {
             (off_sys, off_auto)
         };
 
+        #[cfg(windows)]
+        let applied = tokio::task::spawn_blocking(move || WindowsProxy::target(&sys, &auto).apply()).await;
+
+        #[cfg(not(windows))]
         // Track whether an earlier setter already changed the OS.
         let applied = tokio::task::spawn_blocking(move || {
             for (index, step) in apply_steps.into_iter().enumerate() {
@@ -1161,7 +1141,7 @@ mod tests {
             &Sysproxy::default(),
             &Autoproxy::default(),
             || Err(anyhow::anyhow!("unexpected read")),
-            || {
+            |_| {
                 touched = true;
                 Ok(())
             },
@@ -1206,8 +1186,9 @@ mod tests {
                 let result = super::release_windows_proxy(
                     &sys,
                     &auto,
-                    || Ok(current.clone()),
-                    || {
+                    || Ok((current.clone(), 8)),
+                    |preference| {
+                        assert_eq!(preference, 8);
                         cleared = true;
                         Ok(())
                     },
@@ -1215,10 +1196,14 @@ mod tests {
                 assert!(result.is_ok());
                 assert_eq!(cleared, current == *expected);
             }
-            let read = super::release_windows_proxy(&sys, &auto, || Err(anyhow::anyhow!("read")), || Ok(()));
+            let read = super::release_windows_proxy(&sys, &auto, || Err(anyhow::anyhow!("read")), |_| Ok(()));
             assert!(read.is_err_and(|err| !SystemProxyStateUnknown::is_in(&err)));
-            let write =
-                super::release_windows_proxy(&sys, &auto, || Ok(expected.clone()), || Err(anyhow::anyhow!("write")));
+            let write = super::release_windows_proxy(
+                &sys,
+                &auto,
+                || Ok((expected.clone(), 0)),
+                |_| Err(anyhow::anyhow!("write")),
+            );
             assert!(write.is_err_and(|err| SystemProxyStateUnknown::is_in(&err)));
         }
     }
