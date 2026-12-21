@@ -886,7 +886,6 @@ export interface TranslationResources {
           }
           scope: {
             full: string
-            pending: string
             protected: string
             restoreFull: string
             restoreSettings: string
