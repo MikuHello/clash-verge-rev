@@ -222,7 +222,7 @@ fn release_windows_proxy(
 async fn disable_all_proxies(sys: Sysproxy, auto: Autoproxy) -> Result<()> {
     tokio::task::spawn_blocking(move || {
         release_windows_proxy(&sys, &auto, WindowsProxy::read, |preference| {
-            WindowsProxy::default().set(preference)
+            WindowsProxy::default().set(preference).map_err(|(_, error)| error)
         })
     })
     .await?
@@ -413,12 +413,26 @@ impl Sysopt {
         earlier_step_completed: bool,
         guard_was_running: bool,
         compensation: (Sysproxy, Autoproxy),
+        disable: impl AsyncFnOnce(Sysproxy, Autoproxy) -> Result<()>,
     ) -> anyhow::Error {
         recover_from_failed_write(
             error,
             earlier_step_completed,
             |state| self.recover_guard_after_failure(state, guard_was_running),
-            || disable_all_proxies(compensation.0, compensation.1),
+            || async move {
+                // A successful LAN set supersedes the old target even if notification failed.
+                // Keep it for an ownership-checked exit retry until release succeeds.
+                #[cfg(windows)]
+                {
+                    *self.inner_proxy.write() = compensation.clone();
+                }
+                disable(compensation.0, compensation.1).await?;
+                #[cfg(windows)]
+                {
+                    *self.inner_proxy.write() = Default::default();
+                }
+                Ok(())
+            },
         )
         .await
     }
@@ -594,13 +608,19 @@ impl Sysopt {
             Ok(Ok(())) => {}
             Ok(Err((earlier_step_completed, error))) => {
                 return Err(self
-                    .recover_from_failed_write(error, earlier_step_completed, guard_was_running, compensation)
+                    .recover_from_failed_write(
+                        error,
+                        earlier_step_completed,
+                        guard_was_running,
+                        compensation,
+                        disable_all_proxies,
+                    )
                     .await);
             }
             Err(join_error) => {
                 let error = anyhow::Error::from(join_error).context("the system proxy write task did not finish");
                 return Err(self
-                    .recover_from_failed_write(error, false, guard_was_running, compensation)
+                    .recover_from_failed_write(error, false, guard_was_running, compensation, disable_all_proxies)
                     .await);
             }
         }
@@ -1153,6 +1173,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn windows_releases_only_an_unchanged_global_or_pac_proxy() {
+        use windows::Win32::Networking::WinInet::PROXY_TYPE_AUTO_DETECT;
         let global = Sysproxy {
             enable: true,
             host: "127.0.0.1".into(),
@@ -1186,9 +1207,9 @@ mod tests {
                 let result = super::release_windows_proxy(
                     &sys,
                     &auto,
-                    || Ok((current.clone(), 8)),
+                    || Ok((current.clone(), PROXY_TYPE_AUTO_DETECT)),
                     |preference| {
-                        assert_eq!(preference, 8);
+                        assert_eq!(preference, PROXY_TYPE_AUTO_DETECT);
                         cleared = true;
                         Ok(())
                     },

@@ -57,39 +57,74 @@ impl WindowsProxy {
                 INTERNET_OPTION_PER_CONNECTION_OPTION,
                 Some((&raw mut list).cast()),
                 &mut size,
-            )?;
+            )
+            .map_err(sysproxy::Error::SystemCall)?;
         }
-        // SAFETY: the two flags options return DWORDs. WinINet allocates the
-        // remaining strings with GlobalAlloc and transfers them to the caller.
-        let [flags, preference, server, bypass, url] = options;
-        let (flags, preference) = unsafe { (flags.Value.dwValue, preference.Value.dwValue) };
-        let [server, bypass, url] = [server, bypass, url].map(|option| unsafe {
-            let value = option.Value.pszValue;
-            if value.is_null() {
-                return Ok(String::new());
+        // Select each union member by its WinINet option, independent of array order.
+        let (mut flags, mut preference) = (0, 0);
+        let (mut server, mut bypass, mut url) = (Ok(String::new()), Ok(String::new()), Ok(String::new()));
+        for option in options {
+            // SAFETY: both flags options return DWORDs. Only the three string
+            // options below return caller-owned GlobalAlloc buffers.
+            let field = match option.dwOption {
+                INTERNET_PER_CONN_FLAGS => {
+                    flags = unsafe { option.Value.dwValue };
+                    continue;
+                }
+                INTERNET_PER_CONN(INTERNET_PER_CONN_FLAGS_UI) => {
+                    preference = unsafe { option.Value.dwValue };
+                    continue;
+                }
+                INTERNET_PER_CONN_PROXY_SERVER => &mut server,
+                INTERNET_PER_CONN_PROXY_BYPASS => &mut bypass,
+                INTERNET_PER_CONN_AUTOCONFIG_URL => &mut url,
+                _ => continue,
+            };
+            let value = unsafe { option.Value.pszValue };
+            if !value.is_null() {
+                // Defer decoding errors until all strings have been freed.
+                unsafe {
+                    *field = value.to_string();
+                    let _ = GlobalFree(Some(HGLOBAL(value.0.cast())));
+                }
             }
-            let result = value.to_string();
-            let _ = GlobalFree(Some(HGLOBAL(value.0.cast())));
-            result
-        });
+        }
         Ok((Self::active(flags, server?, bypass?, url?), preference))
     }
 
-    pub(super) fn set(&self, preference: u32) -> Result<()> {
-        self.write(preference, |list| {
-            // SAFETY: write keeps both options and their UTF-16 buffers alive.
-            unsafe {
-                InternetSetOptionW(
-                    None,
-                    INTERNET_OPTION_PER_CONNECTION_OPTION,
-                    Some(std::ptr::from_ref(list).cast()),
-                    list.dwSize,
-                )?;
-                InternetSetOptionW(None, INTERNET_OPTION_PROXY_SETTINGS_CHANGED, None, 0)?;
-                InternetSetOptionW(None, INTERNET_OPTION_REFRESH, None, 0)?;
-            }
-            Ok(())
-        })
+    pub(super) fn set(&self, preference: u32) -> Result<(), (bool, anyhow::Error)> {
+        self.set_with(
+            preference,
+            |list| {
+                // SAFETY: write keeps both options and their UTF-16 buffers alive.
+                unsafe {
+                    InternetSetOptionW(
+                        None,
+                        INTERNET_OPTION_PER_CONNECTION_OPTION,
+                        Some(std::ptr::from_ref(list).cast()),
+                        list.dwSize,
+                    )
+                }
+            },
+            || {
+                // SAFETY: neither notification takes a buffer.
+                unsafe {
+                    InternetSetOptionW(None, INTERNET_OPTION_PROXY_SETTINGS_CHANGED, None, 0)?;
+                    InternetSetOptionW(None, INTERNET_OPTION_REFRESH, None, 0)
+                }
+            },
+        )
+    }
+
+    fn set_with(
+        &self,
+        preference: u32,
+        set: impl FnOnce(&INTERNET_PER_CONN_OPTION_LISTW) -> windows::core::Result<()>,
+        notify: impl FnOnce() -> windows::core::Result<()>,
+    ) -> Result<(), (bool, anyhow::Error)> {
+        self.write(preference, set).map_err(|error| (false, error))?;
+        // Only a completed setter gives us a target to compensate.
+        notify().map_err(|error| (true, sysproxy::Error::SystemCall(error).into()))
     }
 
     pub(super) fn apply(&self) -> Result<(), (bool, anyhow::Error)> {
@@ -97,8 +132,7 @@ impl WindowsProxy {
         if current == *self {
             return Ok(());
         }
-        // A notification may fail after the write. Compensate only if still owned.
-        self.set(preference).map_err(|error| (true, error))
+        self.set(preference)
     }
 }
 
@@ -114,7 +148,11 @@ fn lan_list(options: &mut [INTERNET_PER_CONN_OPTIONW]) -> INTERNET_PER_CONN_OPTI
 }
 
 impl WindowsProxy {
-    fn write(&self, previous: u32, set: impl FnOnce(&INTERNET_PER_CONN_OPTION_LISTW) -> Result<()>) -> Result<()> {
+    fn write(
+        &self,
+        previous: u32,
+        set: impl FnOnce(&INTERNET_PER_CONN_OPTION_LISTW) -> windows::core::Result<()>,
+    ) -> Result<()> {
         let mut flags = PROXY_TYPE_DIRECT | (previous & PROXY_TYPE_AUTO_DETECT);
         let mut options = vec![INTERNET_PER_CONN_OPTIONW::default()];
         let mut strings = Vec::new();
@@ -141,7 +179,7 @@ impl WindowsProxy {
         }
         options[0].dwOption = INTERNET_PER_CONN_FLAGS;
         options[0].Value.dwValue = flags;
-        set(&lan_list(&mut options))
+        set(&lan_list(&mut options)).map_err(|error| sysproxy::Error::SystemCall(error).into())
     }
 }
 
@@ -244,17 +282,90 @@ impl GuardMonitor {
 
 #[cfg(test)]
 mod tests {
-    use super::{Duration, GuardMonitor, Sysproxy, WindowsProxy};
+    use super::{
+        Duration, GuardMonitor, PROXY_TYPE_AUTO_DETECT, PROXY_TYPE_AUTO_PROXY_URL, PROXY_TYPE_DIRECT, PROXY_TYPE_PROXY,
+        Sysproxy, WindowsProxy,
+    };
+
+    #[test]
+    fn lan_set_failure_preserves_system_call_for_exit_retry() {
+        let failed = WindowsProxy::default().set_with(
+            0,
+            |_| Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL)),
+            || unreachable!(),
+        );
+        assert!(failed.is_err_and(|(written, error)| !written
+            && matches!(
+                error.downcast_ref::<sysproxy::Error>(),
+                Some(sysproxy::Error::SystemCall(_))
+            )));
+    }
+
+    #[test]
+    fn invalid_pac_is_rejected_before_writing() {
+        let target = WindowsProxy {
+            manual: None,
+            pac: Some("http://bad\0/pac".into()),
+        };
+        let result = target.set_with(0, |_| unreachable!(), || unreachable!());
+        assert!(matches!(result, Err((false, _))));
+    }
+
+    #[tokio::test]
+    async fn exit_can_release_a_written_pac_after_notification_and_compensation_fail() -> anyhow::Result<()> {
+        let owner = super::super::Sysopt::default();
+        let pac = sysproxy::Autoproxy {
+            enable: true,
+            url: "http://localhost/pac".into(),
+        };
+        let sys = Sysproxy::default();
+        let target = WindowsProxy::target(&sys, &pac);
+        let (written, error) = target
+            .set_with(
+                0,
+                |_| Ok(()),
+                || Err(windows::core::Error::from_hresult(windows::Win32::Foundation::E_FAIL)),
+            )
+            .err()
+            .ok_or_else(|| anyhow::anyhow!("notification unexpectedly succeeded"))?;
+        let _ = owner
+            .recover_from_failed_write(error, written, false, (sys, pac), async |_, _| {
+                anyhow::bail!("failed to read LAN")
+            })
+            .await;
+        let (sys, auto) = owner.inner_proxy.read().clone();
+        let mut cleared = false;
+        super::super::release_windows_proxy(
+            &sys,
+            &auto,
+            || Ok((target, 0)),
+            |_| {
+                cleared = true;
+                Ok(())
+            },
+        )?;
+        assert!(cleared);
+        Ok(())
+    }
 
     #[test]
     fn manual_pac_and_release_only_write_lan_and_keep_auto_detection() -> anyhow::Result<()> {
+        let base = PROXY_TYPE_DIRECT | PROXY_TYPE_AUTO_DETECT;
         for (manual, pac, flags) in [
-            (Some(("127.0.0.1:7897".into(), "localhost".into())), None, 11),
-            (None, Some("http://localhost/pac".into()), 13),
-            (None, None, 9),
+            (
+                Some(("127.0.0.1:7897".into(), "localhost".into())),
+                None,
+                base | PROXY_TYPE_PROXY,
+            ),
+            (
+                None,
+                Some("http://localhost/pac".into()),
+                base | PROXY_TYPE_AUTO_PROXY_URL,
+            ),
+            (None, None, base),
         ] {
             let mut called = false;
-            WindowsProxy { manual, pac }.write(8, |list| {
+            WindowsProxy { manual, pac }.write(PROXY_TYPE_AUTO_DETECT, |list| {
                 assert!(list.pszConnection.is_null());
                 assert_eq!(unsafe { (*list.pOptions).Value.dwValue }, flags);
                 called = true;
@@ -267,9 +378,19 @@ mod tests {
 
     #[test]
     fn inactive_strings_do_not_establish_ownership() {
-        let snapshot = WindowsProxy::active(1, "external:8888".into(), "localhost".into(), "http://old/pac".into());
+        let snapshot = WindowsProxy::active(
+            PROXY_TYPE_DIRECT,
+            "external:8888".into(),
+            "localhost".into(),
+            "http://old/pac".into(),
+        );
         assert!(snapshot.pac.is_none() && snapshot.manual.is_none());
-        let snapshot = WindowsProxy::active(7, "external:8888".into(), "localhost".into(), "http://other/pac".into());
+        let snapshot = WindowsProxy::active(
+            PROXY_TYPE_DIRECT | PROXY_TYPE_PROXY | PROXY_TYPE_AUTO_PROXY_URL,
+            "external:8888".into(),
+            "localhost".into(),
+            "http://other/pac".into(),
+        );
         assert_eq!(snapshot.pac.as_deref(), Some("http://other/pac"));
         assert_eq!(snapshot.manual, Some(("external:8888".into(), "localhost".into())));
     }
