@@ -1,3 +1,4 @@
+use crate::utils::network::NetworkManager;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use clash_verge_i18n::t;
 use minisign_verify::{PublicKey, Signature};
@@ -85,14 +86,10 @@ impl Channel {
                 let response = get(url);
                 async move {
                     let mut response = response.await?;
-                    let mut buf = Vec::new();
-                    while let Some(chunk) = response.chunk().await.map_err(|_| Error::Download)? {
-                        if buf.len() + chunk.len() > 128 * 1024 {
-                            return Err(Error::Manifest);
-                        }
-                        buf.extend_from_slice(&chunk);
-                    }
-                    Ok(buf)
+                    NetworkManager::read_bounded_body(&mut response, 128 * 1024)
+                        .await
+                        .map_err(|_| Error::Download)?
+                        .ok_or(Error::Manifest)
                 }
             })
             .await?
@@ -126,13 +123,10 @@ impl Channel {
             self.repository
         );
         let mut response = get(format!("{url}.sig")).await?;
-        let mut bytes = Vec::new();
-        while let Some(chunk) = response.chunk().await.map_err(|_| Error::Download)? {
-            if bytes.len() + chunk.len() > 16 * 1024 {
-                return Err(Error::Signature);
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes = NetworkManager::read_bounded_body(&mut response, 16 * 1024)
+            .await
+            .map_err(|_| Error::Download)?
+            .ok_or(Error::Signature)?;
         let signature = std::str::from_utf8(&bytes)
             .map_err(|_| Error::Signature)?
             .trim()
