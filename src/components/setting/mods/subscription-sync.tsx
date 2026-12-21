@@ -25,6 +25,13 @@ interface Status {
 type Action =
   | { kind: 'status' | 'sync' | 'pull' | 'push' | 'unbind' }
   | { kind: 'bind'; token: string; password: string; id?: string }
+
+const confirmations = {
+  push: { title: 'pushTitle', body: 'pushInfo', ok: 'overwrite' },
+  pull: { title: 'pullTitle', body: 'pullInfo', ok: 'overwrite' },
+  unbind: { title: 'remove', body: 'removeInfo', ok: 'confirm' },
+} as const
+
 const request = (action: Action) =>
   invoke<Status>('subscription_sync', { action })
 
@@ -37,7 +44,7 @@ export function SubscriptionSyncSetting() {
   const busy = !!active
   const [failed, setFailed] = useState(false)
   const [auth, setAuth] = useState(false)
-  const [pending, setPending] = useState<'unbind' | 'push' | 'pull'>()
+  const [pending, setPending] = useState<keyof typeof confirmations>()
   const running = useRef(false)
   const cancel = () => {
     if (!running.current) setPending(undefined)
@@ -149,6 +156,7 @@ export function SubscriptionSyncSetting() {
               <Button
                 variant="outlined"
                 disabled={busy}
+                loading={active === 'push'}
                 onClick={() => setPending('push')}
               >
                 {label('push')}
@@ -156,6 +164,7 @@ export function SubscriptionSyncSetting() {
               <Button
                 variant="outlined"
                 disabled={busy}
+                loading={active === 'pull'}
                 onClick={() => setPending('pull')}
               >
                 {label('pull')}
@@ -199,7 +208,7 @@ export function SubscriptionSyncSetting() {
                 </Stack>
                 <FormHelperText
                   id="subscription-token-help"
-                  sx={{ textAlign: 'center' }}
+                  sx={{ mx: '14px' }}
                 >
                   {label('tokenHint')}
                 </FormHelperText>
@@ -251,6 +260,7 @@ export function SubscriptionSyncSetting() {
               <Button
                 disabled={busy}
                 color="error"
+                loading={active === 'unbind'}
                 onClick={() => setPending('unbind')}
               >
                 {label('remove')}
@@ -262,16 +272,16 @@ export function SubscriptionSyncSetting() {
       {pending && (
         <BaseDialog
           open
-          title={label(pending === 'unbind' ? 'remove' : `${pending}Title`)}
+          title={label(confirmations[pending].title)}
           cancelBtn={t('shared.actions.cancel')}
-          okBtn={label(pending === 'unbind' ? 'confirm' : 'overwrite')}
+          okBtn={label(confirmations[pending].ok)}
           loading={busy}
           onCancel={cancel}
           onClose={cancel}
           onOk={() => run({ kind: pending })}
         >
           <Typography variant="body2">
-            {label(pending === 'unbind' ? 'removeInfo' : `${pending}Info`)}
+            {label(confirmations[pending].body)}
           </Typography>
         </BaseDialog>
       )}
