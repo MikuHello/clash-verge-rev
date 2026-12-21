@@ -132,8 +132,7 @@ fn bind() -> Action {
     }
 }
 
-#[tokio::test]
-async fn manual_sync_uploads_local_changes_but_never_resolves_a_conflict() -> Result<()> {
+async fn synced_devices() -> Result<(tempfile::TempDir, Sync, Sync, Arc<Mutex<Cloud>>)> {
     let temp = tempfile::tempdir()?;
     let (url, server) = github().await?;
     let a = device(&temp.path().join("a"), &url)?;
@@ -141,6 +140,12 @@ async fn manual_sync_uploads_local_changes_but_never_resolves_a_conflict() -> Re
     edit(&a, "custom: first")?;
     assert_eq!(a.execute(bind()).await.state, State::Synced);
     assert_eq!(b.execute(bind()).await.state, State::Synced);
+    Ok((temp, a, b, server))
+}
+
+#[tokio::test]
+async fn manual_sync_uploads_local_changes_but_never_resolves_a_conflict() -> Result<()> {
+    let (_temp, a, b, server) = synced_devices().await?;
     edit(&a, "custom: cloud")?;
     assert_eq!(a.execute(Action::Sync).await.state, State::Synced);
     edit(&b, "custom: local")?;
@@ -153,13 +158,7 @@ async fn manual_sync_uploads_local_changes_but_never_resolves_a_conflict() -> Re
 
 #[tokio::test]
 async fn manual_sync_checks_for_cloud_changes_even_when_local_is_unchanged() -> Result<()> {
-    let temp = tempfile::tempdir()?;
-    let (url, server) = github().await?;
-    let a = device(&temp.path().join("a"), &url)?;
-    let b = device(&temp.path().join("b"), &url)?;
-    edit(&a, "custom: first")?;
-    assert_eq!(a.execute(bind()).await.state, State::Synced);
-    assert_eq!(b.execute(bind()).await.state, State::Synced);
+    let (_temp, a, b, server) = synced_devices().await?;
     edit(&a, "custom: second")?;
     assert_eq!(a.execute(Action::Changed).await.state, State::Synced);
     let action = serde_json::from_str(r#"{"kind":"sync"}"#)?;

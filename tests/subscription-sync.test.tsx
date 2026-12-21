@@ -8,7 +8,18 @@ import { expect, test, vi } from 'vitest'
 import { SubscriptionSyncSetting } from '@/components/setting/mods/subscription-sync'
 import { initializeLanguage } from '@/services/i18n'
 
-test('binding from Settings masks both credentials and allows deferring a conflict without choosing a winner', async () => {
+const click = (label: string) => {
+  const button = Array.from(document.querySelectorAll('button')).find(
+    (b) => b.textContent === label,
+  )
+  expect(button).toBeDefined()
+  button?.click()
+}
+
+async function withSetting(
+  state: 'unbound' | 'synced' | 'conflict',
+  check: (actions: string[], host: HTMLElement) => Promise<void>,
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   await initializeLanguage('en')
   const actions: string[] = []
@@ -24,7 +35,7 @@ test('binding from Settings masks both credentials and allows deferring a confli
         })
         return { state: 'conflict', bound: true, choices: [] }
       }
-      return { state: 'unbound', bound: false, choices: [] }
+      return { state, bound: state !== 'unbound', choices: [] }
     },
     { shouldMockEvents: true },
   )
@@ -36,6 +47,17 @@ test('binding from Settings masks both credentials and allows deferring a confli
     await act(async () =>
       host.querySelector<HTMLElement>('[role=button]')?.click(),
     )
+    await check(actions, host)
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+    clearMocks()
+    vi.unstubAllGlobals()
+  }
+}
+
+test('binding from Settings masks both credentials and allows deferring a conflict without choosing a winner', () =>
+  withSetting('unbound', async (actions, host) => {
     const fields = document.querySelectorAll('input[type=password]')
     expect(fields).toHaveLength(2)
     await act(async () => {
@@ -53,56 +75,10 @@ test('binding from Settings masks both credentials and allows deferring a confli
     await act(async () => click('Decide later'))
     expect(actions.filter((action) => action !== 'status')).toEqual(['bind'])
     expect(host.textContent).toContain('Conflict')
-  } finally {
-    await act(async () => root.unmount())
-    host.remove()
-    clearMocks()
-    vi.unstubAllGlobals()
-  }
-})
-const click = (label: string) => {
-  const button = Array.from(document.querySelectorAll('button')).find(
-    (b) => b.textContent === label,
-  )
-  expect(button).toBeDefined()
-  button?.click()
-}
-
-async function withBoundSetting(
-  state: 'synced' | 'conflict',
-  check: (actions: string[]) => Promise<void>,
-) {
-  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
-  await initializeLanguage('en')
-  const actions: string[] = []
-  mockIPC(
-    (cmd, args) => {
-      if (cmd !== 'subscription_sync') return
-      const { action } = args as { action: { kind: string } }
-      actions.push(action.kind)
-      return { state, bound: true, choices: [] }
-    },
-    { shouldMockEvents: true },
-  )
-  const host = document.createElement('div')
-  document.body.append(host)
-  const root = createRoot(host)
-  try {
-    await act(async () => root.render(<SubscriptionSyncSetting />))
-    await act(async () =>
-      host.querySelector<HTMLElement>('[role=button]')?.click(),
-    )
-    await check(actions)
-  } finally {
-    await act(async () => root.unmount())
-    host.remove()
-    clearMocks()
-    vi.unstubAllGlobals()
-  }
-}
+  }))
 
 test('disconnect requires confirmation and cancel keeps subscription sync open', () =>
-  withBoundSetting('synced', async (actions) => {
+  withSetting('synced', async (actions) => {
     await act(async () => click('Disconnect'))
     expect(document.querySelectorAll('[role=dialog]')).toHaveLength(2)
     await act(async () => click('Cancel'))
@@ -116,7 +92,7 @@ test.each([
   ['Keep local, overwrite cloud', 'push', 'Overwrite cloud profiles'],
   ['Keep cloud, overwrite local', 'pull', 'Overwrite local profiles'],
 ])('conflict choice %s requires confirmation', (choice, kind, title) =>
-  withBoundSetting('conflict', async (actions) => {
+  withSetting('conflict', async (actions) => {
     await act(async () => click(choice))
     expect(actions).toEqual(['status'])
     expect(document.body.textContent).toContain(title)
@@ -126,7 +102,7 @@ test.each([
 )
 
 test('Escape and background changes dismiss only the overwrite confirmation', () =>
-  withBoundSetting('conflict', async (actions) => {
+  withSetting('conflict', async (actions) => {
     await act(async () => click('Keep local, overwrite cloud'))
     await act(async () => {
       document
@@ -144,7 +120,7 @@ test('Escape and background changes dismiss only the overwrite confirmation', ()
     expect(actions).toEqual(['status'])
   }))
 test('sync now sends one immediate request and verification opens the form directly', () =>
-  withBoundSetting('synced', async (actions) => {
+  withSetting('synced', async (actions) => {
     await act(async () => {
       click('Sync now')
       click('Sync now')
