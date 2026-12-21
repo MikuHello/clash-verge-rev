@@ -123,14 +123,9 @@ const InnerConnectionDetail = ({
   )?.file
   const { metadata, rulePayload } = data
   const targets = getConnectionRuleTargets(metadata)
+  const hasTarget = Object.values(targets).some(Boolean)
   const canAddRule = Boolean(
-    current?.uid &&
-      current.option?.rules &&
-      rulesFile &&
-      (targets.domain ||
-        targets.process ||
-        targets.source ||
-        targets.destination),
+    current?.uid && current.option?.rules && rulesFile && hasTarget,
   )
   const theme = useTheme()
   const chains = [...data.chains].reverse().join(' / ')
@@ -258,10 +253,7 @@ const InnerConnectionDetail = ({
       {!canAddRule && (
         <Box sx={{ mt: 1, typography: 'caption' }}>
           {t(
-            targets.domain ||
-              targets.process ||
-              targets.source ||
-              targets.destination
+            hasTarget
               ? 'connections.ruleDialog.noProfile'
               : 'connections.ruleDialog.noMetadata',
           )}

@@ -38,7 +38,7 @@
     "domain": "Domain",
     "unavailable": "Not available",
     "destination": "Add to the prepend rules of “{{name}}”.",
-    "newConnections": "New connections will match the updated configuration.",
+    "newConnections": "Applies only to new connections.",
     "processPathHint": "Matches all destinations accessed by processes at this path.",
     "processNameHint": "Matches all destinations accessed by processes with this name.",
     "ruleModeHint": "Rule-based routing takes effect in Rule mode.",
