@@ -38,7 +38,7 @@
     "domain": "域名",
     "unavailable": "未获取",
     "destination": "添加到「{{name}}」的前置规则。",
-    "newConnections": "新建立的连接将按更新后的配置匹配。",
+    "newConnections": "仅对新连接生效",
     "processPathHint": "匹配此路径对应进程访问的所有目标。",
     "processNameHint": "匹配所有同名进程访问的所有目标。",
     "ruleModeHint": "规则分流在规则模式下生效。",
