@@ -44,7 +44,16 @@ test.each([
           reasons: advanced ? [] : ['plaintext'],
         },
       ],
-      shared: {},
+      shared: advanced
+        ? {}
+        : {
+            dns: {
+              nameserver: [
+                'https://dns.google/dns-query',
+                'https://doh.pub/dns-query',
+              ],
+            },
+          },
       tun: {},
     },
     profiles: [
@@ -56,9 +65,9 @@ test.each([
         special: true,
         pinned: true,
         pending: false,
-        original: {},
-        before: {},
-        after: {},
+        original: { dns: { enable: false } },
+        before: { dns: { enable: true } },
+        after: { dns: { enable: true } },
       },
     ],
   }
@@ -79,27 +88,30 @@ test.each([
         reasons: ['strictRoute'],
       },
     )
-  vi.mocked(invoke)
-    .mockResolvedValueOnce(preview)
-    .mockResolvedValueOnce({
-      saved: advanced ? ['a'] : [],
-      verified: advanced,
-      runtime: advanced
-        ? {
-            ...preview.plan,
-            fields: [
-              {
-                path: 'tun.dns-hijack',
-                before: ['any:53'],
-                after: ['any:53'],
-                status: 'risk',
-                reasons: ['tcp'],
-              },
-            ],
-          }
-        : null,
-      listener_unverified: false,
-    })
+  vi.mocked(invoke).mockResolvedValueOnce(preview)
+  if (!advanced)
+    vi.mocked(invoke)
+      .mockResolvedValueOnce('unsupported')
+      .mockResolvedValueOnce('timeout')
+  vi.mocked(invoke).mockResolvedValueOnce({
+    saved: advanced ? ['a'] : [],
+    verified: advanced,
+    runtime: advanced
+      ? {
+          ...preview.plan,
+          fields: [
+            {
+              path: 'tun.dns-hijack',
+              before: ['any:53'],
+              after: ['any:53'],
+              status: 'risk',
+              reasons: ['tcp'],
+            },
+          ],
+        }
+      : null,
+    listener_unverified: false,
+  })
   const button = (label: string) =>
     Array.from(document.querySelectorAll('button')).find((el) =>
       el.textContent.includes(label),
@@ -109,7 +121,7 @@ test.each([
     await act(async () => button('检查').click())
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain('DNS 加密')
-    expect(dialog.textContent).toContain('可以优化')
+    expect(dialog.textContent).not.toContain('可以优化')
     expect(dialog.textContent).not.toContain('共享配置')
     expect(dialog.textContent).toContain(advanced ? '无法确认' : '明文解析')
     expect(dialog.textContent).not.toContain('配置达标')
@@ -118,22 +130,53 @@ test.each([
     expect(dialog.textContent).toContain('自动')
     expect(dialog.textContent).not.toContain('Office')
     expect(button('一键优化').disabled).toBe(false)
+    expect(invoke).toHaveBeenCalledTimes(1)
+    expect(button('测试连通性').disabled).toBe(advanced)
+    if (!advanced) {
+      await act(async () => button('测试连通性').click())
+      expect(dialog.textContent).toContain('腾讯 · 不支持测试')
+      expect(dialog.textContent).toContain('Google · 超时')
+    }
     if (advanced) {
       await act(async () => button('高级设置').click())
       await act(async () => button('订阅管理').click())
       expect(dialog.textContent).toContain('Office')
-      expect(dialog.textContent).toContain('已固定')
+      expect(dialog.querySelector('[aria-label*="已固定"]')).toBeTruthy()
+      const picker = dialog.querySelector<HTMLElement>(
+        '[role="combobox"][aria-label*="Office"]',
+      )!
+      expect(picker.textContent).toContain('保留')
+      await act(async () => {
+        picker.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+      })
       await act(async () =>
-        dialog
-          .querySelector<HTMLInputElement>(
-            'input[type="radio"][value="false"]',
-          )!
+        document
+          .querySelector<HTMLElement>('[role="option"][data-value="false"]')!
           .click(),
       )
+      await act(async () =>
+        dialog
+          .querySelector<HTMLButtonElement>('button[aria-label*="对比配置"]')!
+          .click(),
+      )
+      expect(dialog.querySelector('table')?.textContent).toContain(
+        '内置 DNS开启关闭',
+      )
+      await act(async () => button('对比配置').click())
+      expect(
+        Array.from(dialog.querySelectorAll('table')).find((table) =>
+          table.textContent.includes('主 DNS'),
+        )?.textContent,
+      ).toContain('当前优化后')
+      expect(
+        Array.from(dialog.querySelectorAll('table')).find((table) =>
+          table.textContent.includes('主 DNS'),
+        )?.textContent,
+      ).toContain('阿里云 (DoH)Google (DoH)')
       expect(button('一键优化').disabled).toBe(false)
     }
     await act(async () => button('一键优化').click())
-    expect(invoke).toHaveBeenCalledTimes(2)
+    expect(invoke).toHaveBeenCalledTimes(advanced ? 2 : 4)
     expect(invoke).toHaveBeenLastCalledWith(
       'apply_dns_privacy',
       expect.objectContaining({

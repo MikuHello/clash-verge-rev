@@ -813,7 +813,6 @@ export interface TranslationResources {
         config: string
         confirmation: string
         current: string
-        currentConfig: string
         currentKept: string
         custom: string
         directServers: string
@@ -822,7 +821,6 @@ export interface TranslationResources {
         dnsEnabled: string
         done: string
         ecs: string
-        edit: string
         empty: string
         enable: string
         encryption: string
@@ -831,6 +829,7 @@ export interface TranslationResources {
         exclusions: string
         failed: string
         fallback: string
+        field: string
         filter: string
         google: string
         hijack: string
@@ -846,7 +845,6 @@ export interface TranslationResources {
         loaded: string
         manual: string
         mode: string
-        more: string
         na: string
         native: string
         network: string
@@ -859,7 +857,6 @@ export interface TranslationResources {
         pending: string
         pinned: string
         plaintext: string
-        planned: string
         policy: string
         policyServers: string
         presetSkipped: string
@@ -874,7 +871,6 @@ export interface TranslationResources {
         restoreFailed: string
         risk: string
         route: string
-        routing: string
         runtime: string
         safe: string
         saved: string
@@ -898,12 +894,13 @@ export interface TranslationResources {
         timeout: string
         title: string
         tun: string
+        unchanged: string
         unknown: string
         unset: string
         unsupported: string
-        untested: string
         unverified: string
         warning: string
+        warningHint: string
       }
       feedback: {
         errors: {

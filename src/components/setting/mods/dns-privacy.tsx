@@ -13,8 +13,7 @@ import {
   DialogContent,
   DialogTitle,
   FormControlLabel,
-  Radio,
-  RadioGroup,
+  IconButton,
   Typography,
 } from '@mui/material'
 import { type ReactNode, useRef, useState } from 'react'
@@ -64,50 +63,45 @@ function useLabels() {
     n?: number | string,
   ) => t(`settings.dnsPrivacy.${key}` as const, { n })
 }
-const format = (value: unknown) =>
-  Array.isArray(value) &&
-  value.every((v) => typeof v === 'string') &&
-  value.length
-    ? value.join('\n')
-    : (JSON.stringify(value, null, 2) ?? '—')
-const changed = (field: Field) =>
+type Row = Pick<Field, 'path' | 'before' | 'after'> &
+  Partial<Pick<Field, 'status' | 'reasons'>>
+const changed = (field: Row) =>
   JSON.stringify(field.before) !== JSON.stringify(field.after)
 
-function Values({ before, after }: { before: unknown; after?: unknown }) {
-  const t = useLabels()
+function profileRows(
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  prefix = '',
+): Row[] {
+  return [...new Set([...Object.keys(before), ...Object.keys(after)])].flatMap(
+    (key) => {
+      const path = prefix + key
+      const a = before[key],
+        b = after[key]
+      const mapping = (value: unknown): value is Record<string, unknown> =>
+        !!value && typeof value === 'object' && !Array.isArray(value)
+      if ((mapping(a) || a === undefined) && (mapping(b) || b === undefined)) {
+        const rows = profileRows(a ?? {}, b ?? {}, path + '.')
+        if (rows.length) return rows
+      }
+      return [{ path, before: a, after: b }]
+    },
+  )
+}
+
+function Disclosure({
+  label,
+  children,
+}: {
+  label: string
+  children: () => ReactNode
+}) {
+  const [open, setOpen] = useState(false)
   return (
-    <Box
-      sx={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit,minmax(min(185px,100%),1fr))',
-        gap: 1,
-        my: 0.5,
-      }}
-    >
-      {(
-        [
-          ['before', before],
-          ['after', after],
-        ] as const
-      ).map(([key, value]) =>
-        key === 'after' && value === undefined ? null : (
-          <Box
-            key={key}
-            sx={{ minWidth: 0, bgcolor: 'action.hover', borderRadius: 1, p: 1 }}
-          >
-            <Typography variant="caption" color="text.secondary">
-              {t(key)}
-            </Typography>
-            <Box
-              component="pre"
-              sx={{ fontSize: 12, whiteSpace: 'pre-wrap', m: 0 }}
-            >
-              {format(value)}
-            </Box>
-          </Box>
-        ),
-      )}
-    </Box>
+    <details onToggle={(e) => setOpen(e.currentTarget.open)}>
+      <summary>{label}</summary>
+      {open && children()}
+    </details>
   )
 }
 
@@ -122,6 +116,7 @@ function Section({
 }) {
   return (
     <Accordion
+      slotProps={{ transition: { unmountOnExit: true } }}
       disableGutters
       elevation={0}
       sx={{
@@ -180,7 +175,10 @@ function useFieldName() {
   }
   return (path: string) => {
     const [group, key, ...rule] = path.split('.')
-    return [names[group + '.' + key] ?? t('more'), rule.join('.')]
+    return [
+      names[group + '.' + key] ?? [group, key].filter(Boolean).join('.'),
+      rule.join('.'),
+    ]
       .filter(Boolean)
       .join(' · ')
   }
@@ -190,9 +188,9 @@ function readable(value: unknown, t: ReturnType<typeof useLabels>): string {
   if (typeof value === 'boolean') return t(value ? 'on' : 'off')
   if (Array.isArray(value))
     return value.length
-      ? value.map((v) => readable(v, t)).join(', ')
+      ? value.map((v) => readable(v, t)).join('\n')
       : t('empty')
-  if (typeof value !== 'string') return t('technical')
+  if (typeof value !== 'string') return JSON.stringify(value)
   const provider = (Object.keys(providers) as Provider[]).find(
     (key) => providers[key] === value,
   )
@@ -202,7 +200,7 @@ function Fields({
   fields,
   runtime = false,
 }: {
-  fields: Field[]
+  fields: Row[]
   runtime?: boolean
 }) {
   const t = useLabels()
@@ -229,42 +227,102 @@ function Fields({
     hijack: t('hijack'),
     tcp: t('tcp'),
   }
-  return fields.map((field) => {
-    const diff = !runtime && changed(field)
-    return (
-      <Box key={field.path} sx={{ py: 1 }}>
-        <Typography variant="body2" sx={{ fontWeight: 600 }}>
-          {fieldName(field.path)}
-        </Typography>
-        {diff && (
-          <Typography variant="body2">
-            <Box component="span" color="text.secondary">
-              {readable(field.before, t)}
-            </Box>{' '}
-            → {readable(field.after, t)}
-          </Typography>
-        )}
-        <Typography
-          variant="body2"
-          color={field.status === 'risk' ? 'warning.main' : 'text.secondary'}
-        >
-          {[
-            ...(diff && field.status === 'risk' ? [t('currentConfig')] : []),
-            t(field.status),
-            ...field.reasons.map((reason) => reasons[reason] ?? t('unknown')),
-          ].join(' · ')}
-        </Typography>
-        <details>
-          <summary>{t('technical')}</summary>
-          <code>{field.path}</code>
-          <Values
-            before={field.before}
-            after={diff ? field.after : undefined}
-          />
-        </details>
-      </Box>
-    )
-  })
+  const changes = fields.filter(changed)
+  const unchanged = fields.filter((f) => !changed(f))
+  const table = (rows: Row[], compare: boolean, raw = false) => (
+    <Box
+      component="table"
+      sx={{
+        width: '100%',
+        tableLayout: 'fixed',
+        borderCollapse: 'collapse',
+        fontSize: 13,
+        '& th, & td': {
+          textAlign: 'left',
+          verticalAlign: 'top',
+          p: 0.75,
+          borderBottom: 1,
+          borderColor: 'divider',
+        },
+        '& thead': { color: 'text.primary', bgcolor: 'action.hover' },
+        '& tbody th': { fontWeight: 500 },
+        '& th:first-of-type': { width: compare ? '28%' : '40%' },
+        '& td': {
+          whiteSpace: 'pre-wrap',
+          fontSize: 12.5,
+          wordBreak: 'normal',
+          overflowWrap: 'anywhere',
+        },
+      }}
+    >
+      <thead>
+        <tr>
+          <th>{t('field')}</th>
+          <th>{t('before')}</th>
+          {compare && <th>{t('after')}</th>}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((f) => {
+          const hint = [
+            ...(compare && f.status === 'risk' ? [t('before')] : []),
+            ...(f.status ? [t(f.status)] : []),
+            ...(f.reasons ?? []).map((r) => reasons[r] ?? t('unknown')),
+          ].join(' · ')
+          const format = (value: unknown) =>
+            raw ? (JSON.stringify(value) ?? '—') : readable(value, t)
+          return (
+            <tr key={f.path}>
+              <th scope="row">
+                {raw ? f.path : fieldName(f.path)}
+                {!raw && hint && (
+                  <TooltipIcon
+                    title={hint}
+                    sx={{
+                      p: 0.25,
+                      fontSize: 16,
+                      color:
+                        f.status === 'risk' ? 'warning.main' : 'text.secondary',
+                    }}
+                  />
+                )}
+              </th>
+              <td>{format(f.before)}</td>
+              {compare && (
+                <Box
+                  component="td"
+                  sx={{ bgcolor: 'action.selected', fontWeight: 600 }}
+                >
+                  {format(f.after)}
+                </Box>
+              )}
+            </tr>
+          )
+        })}
+      </tbody>
+    </Box>
+  )
+  if (!fields.length)
+    return <Typography variant="body2">{t('empty')}</Typography>
+  return (
+    <>
+      {runtime ? (
+        table(fields, false)
+      ) : changes.length ? (
+        table(changes, true)
+      ) : (
+        <Typography variant="body2">{t('none')}</Typography>
+      )}
+      {!runtime && unchanged.length > 0 && (
+        <Disclosure label={t('unchanged', unchanged.length)}>
+          {() => table(unchanged, false)}
+        </Disclosure>
+      )}
+      <Disclosure label={t('technical')}>
+        {() => table(fields, !runtime, true)}
+      </Disclosure>
+    </>
+  )
 }
 
 export function DnsPrivacy({ openTun }: { openTun: () => void }) {
@@ -287,6 +345,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const close = () => {
     if (busy === 'applying') return
     generationRef.current++
+    setExpanded(undefined)
     setAdvanced(false)
     setOpen(false)
     setPreview(undefined)
@@ -332,12 +391,13 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
       : t('config')
   const runtime = runtimeStatus(!!state?.verified, fields)
   const details = state?.runtime && fields.length > 0 && (
-    <details>
-      <summary>
-        {state.verified ? t('runtime') : t('candidate')} · {t(runtime)}
-      </summary>
-      <Fields fields={fields} runtime />
-    </details>
+    <Disclosure
+      label={
+        (state.verified ? t('runtime') : t('candidate')) + ' · ' + t(runtime)
+      }
+    >
+      {() => <Fields fields={fields} runtime />}
+    </Disclosure>
   )
   const apply = async () => {
     if (!preview || busy || summary.blocked || !hasChanges) return
@@ -365,6 +425,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const test = async () => {
     const id = generationRef.current
     setBusy('test')
+    setProbes([])
     const statuses = await Promise.all(
       targets.map((endpoint) =>
         probePrivacy(endpoint).catch(() => 'network' as const),
@@ -375,6 +436,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
       setBusy(undefined)
     }
   }
+  const [expanded, setExpanded] = useState<string>()
   const renderProfile = (p: Preview['profiles'][number]) => {
     const choice = p.special ? decisions.get(p.uid) : true
     const title = [p.name || p.uid, p.current && t('current')]
@@ -387,58 +449,97 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
         </Typography>
       )
     return (
-      <Box key={p.uid} sx={{ py: 1 }}>
-        <Typography variant="subtitle2">{title}</Typography>
-        {p.pinned && (
-          <Typography variant="body2" color="text.secondary">
-            {t('pinned')}
-          </Typography>
-        )}
-        {p.special ? (
-          <RadioGroup
-            row
-            aria-label={title}
-            value={String(choice ?? 'keep')}
-            onChange={(_, v) => {
-              const updates = new Map(decisions)
-              if (v === 'keep') updates.delete(p.uid)
-              else updates.set(p.uid, v === 'true')
-              setDecisions(updates)
-            }}
+      <Box
+        key={p.uid}
+        sx={{
+          '& > li': { px: 0, gap: 0.5 },
+          '& .MuiListItemText-root span': { minWidth: 0 },
+        }}
+      >
+        <SettingItem
+          label={
+            <Typography
+              component="span"
+              variant="body2"
+              noWrap
+              sx={{ display: 'block' }}
+              title={title}
+            >
+              {p.name || p.uid}
+            </Typography>
+          }
+          extra={
+            <>
+              {p.current && (
+                <Typography
+                  component="span"
+                  variant="caption"
+                  sx={{ whiteSpace: 'nowrap', ml: 0.5, flexShrink: 0 }}
+                >
+                  {t('current')}
+                </Typography>
+              )}
+              {p.pinned && <TooltipIcon title={t('pinned')} />}
+            </>
+          }
+        >
+          {p.special ? (
+            <Select
+              size="small"
+              disabled={!!busy}
+              inputProps={{ 'aria-label': title }}
+              value={String(choice ?? 'keep')}
+              sx={{
+                minWidth: 110,
+                fontSize: 14,
+                '& .MuiSelect-select': { py: 0.75 },
+              }}
+              onChange={({ target: { value: v } }) => {
+                const updates = new Map(decisions)
+                if (v === 'keep') updates.delete(p.uid)
+                else updates.set(p.uid, v === 'true')
+                setDecisions(updates)
+              }}
+            >
+              <MenuItem value="keep">{t('keep')}</MenuItem>
+              <MenuItem value="true">{t('enable')}</MenuItem>
+              <MenuItem value="false">{t('disable')}</MenuItem>
+            </Select>
+          ) : (
+            <Typography variant="body2">{t('enable')}</Typography>
+          )}
+          <IconButton
+            size="small"
+            aria-label={t('compare') + ' · ' + title}
+            aria-expanded={expanded === p.uid}
+            onClick={() => setExpanded(expanded === p.uid ? undefined : p.uid)}
           >
-            <FormControlLabel
-              control={<Radio size="small" />}
-              value="keep"
-              label={t('keep')}
+            {expanded === p.uid ? (
+              <ExpandMoreRounded />
+            ) : (
+              <ChevronRightRounded />
+            )}
+          </IconButton>
+        </SettingItem>
+        {expanded === p.uid && (
+          <>
+            <Fields
+              fields={profileRows(
+                p.before,
+                choice === undefined ? p.before : choice ? p.after : p.original,
+              )}
             />
-            <FormControlLabel
-              control={<Radio size="small" />}
-              value="true"
-              label={t('enable')}
-            />
-            <FormControlLabel
-              control={<Radio size="small" />}
-              value="false"
-              label={t('disable')}
-            />
-          </RadioGroup>
-        ) : (
-          <Typography variant="body2">{t('enable')}</Typography>
-        )}
-        <details>
-          <summary>{t('compare')}</summary>
-          <Values
-            before={p.before}
-            after={
-              choice === undefined ? p.before : choice ? p.after : p.original
-            }
-          />
-        </details>
-        {p.special && (
-          <details>
-            <summary>{t('original')}</summary>
-            <Values before={p.original} />
-          </details>
+            {p.special && (
+              <Disclosure label={t('original')}>
+                {() => (
+                  <Fields
+                    fields={profileRows(p.original, p.original)}
+                    runtime
+                  />
+                )}
+              </Disclosure>
+            )}
+          </>
         )}
       </Box>
     )
@@ -503,7 +604,17 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
         aria-labelledby="privacy-title"
       >
         <DialogTitle id="privacy-title">
-          {t('title')} <TooltipIcon title={t('scope')} />
+          {t('title')}{' '}
+          <TooltipIcon
+            title={[
+              t('scope'),
+              state &&
+                !state.verified &&
+                (state.runtime ? t('candidate') : source),
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          />
         </DialogTitle>
         <DialogContent
           dividers
@@ -525,30 +636,13 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
           )}
           {state && (
             <>
-              <SettingItem
-                label={
-                  <strong role="status">
-                    {result
-                      ? result.saved.length
-                        ? t('saved', result.saved.length)
-                        : t('settingsSaved')
-                      : hasChanges
-                        ? t('planned')
-                        : t(runtime)}
-                  </strong>
-                }
-                extra={
-                  <TooltipIcon
-                    title={
-                      state.verified
-                        ? t('runtime')
-                        : result
-                          ? t('candidate')
-                          : source + ' · ' + t('candidate')
-                    }
-                  />
-                }
-              />
+              {result && (
+                <strong role="status">
+                  {result.saved.length
+                    ? t('saved', result.saved.length)
+                    : t('settingsSaved')}
+                </strong>
+              )}
               {result && (
                 <Typography variant="body2">
                   {result.currentKept && t('currentKept') + ' · '}
@@ -700,7 +794,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                       hint={String(profiles.length)}
                     >
                       <Typography variant="body2" color="text.secondary">
-                        {t('warning')}
+                        {t('warning')} <TooltipIcon title={t('warningHint')} />
                       </Typography>
                       {profiles.map(renderProfile)}
                     </Section>
@@ -709,44 +803,31 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                     title={t('compare')}
                     hint={t('changeCount', planned.filter(changed).length)}
                   >
-                    <Typography variant="subtitle2">{t('shared')}</Typography>
-                    <Fields fields={dns} />
+                    <Fields fields={planned} />
                     <Button
+                      size="small"
+                      sx={{ color: 'text.primary' }}
                       onClick={() => {
                         close()
                         dnsRef.current?.open()
                       }}
                     >
-                      {t('edit')}
+                      {t('shared')} ↗
                     </Button>
-                    <Typography variant="subtitle2">{t('tun')}</Typography>
-                    <Fields fields={tun} />
-                    <Button
-                      onClick={() => {
-                        close()
-                        openTun()
-                      }}
-                    >
-                      {t('edit')}
-                    </Button>
+                    {tun.length > 0 && (
+                      <Button
+                        size="small"
+                        sx={{ color: 'text.primary' }}
+                        onClick={() => {
+                          close()
+                          openTun()
+                        }}
+                      >
+                        {t('tun')} ↗
+                      </Button>
+                    )}
                   </Section>
                   {details}
-                  <Button
-                    size="small"
-                    disabled={!!busy || !targets.length}
-                    onClick={test}
-                  >
-                    {t('test')}
-                  </Button>
-                  {probes.length
-                    ? [...new Set(probes)].map((code) => t(code)).join(' · ')
-                    : t('untested')}
-                  {targets.length > 0 && (
-                    <Typography sx={{ display: 'block' }} variant="caption">
-                      {t('manual')}{' '}
-                      {probes.some((s) => s !== 'ok') && t('routing')}
-                    </Typography>
-                  )}
                 </Box>
               )}
               {decisions.size > 0 && (
@@ -755,6 +836,45 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
             </Box>
           )}
         </DialogContent>
+        {preview && !busy && (
+          <Box
+            role="status"
+            sx={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              px: 3,
+              flexWrap: 'wrap',
+              columnGap: 2,
+              pt: probes.length || !targets.length ? 1 : 0,
+            }}
+          >
+            {!targets.length && (
+              <Typography variant="caption" color="text.secondary">
+                {t('unsupported')}
+              </Typography>
+            )}
+            {probes.map((code, i) => {
+              const key = (Object.keys(providers) as Provider[]).find(
+                (k) => providers[k] === targets[i],
+              )!
+              return (
+                <Typography
+                  variant="caption"
+                  key={key}
+                  color={
+                    code === 'ok'
+                      ? 'success.main'
+                      : code === 'unsupported'
+                        ? 'text.secondary'
+                        : 'warning.main'
+                  }
+                >
+                  {t(key)} · {t(code)}
+                </Typography>
+              )
+            })}
+          </Box>
+        )}
         <DialogActions
           sx={{
             flexWrap: 'wrap',
@@ -775,6 +895,16 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                   ? t(summary.blocked)
                   : !hasChanges && t('none'))}
           </Typography>
+          {preview && (
+            <Box sx={{ display: 'flex', alignItems: 'center' }}>
+              <Button disabled={!!busy || !targets.length} onClick={test}>
+                {t('test')}
+              </Button>
+              <TooltipIcon
+                title={targets.length ? t('manual') : t('unsupported')}
+              />
+            </Box>
+          )}
           <Button disabled={busy === 'applying'} onClick={close}>
             {t(result ? 'done' : 'cancel')}
           </Button>
