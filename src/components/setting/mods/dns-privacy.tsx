@@ -183,6 +183,11 @@ function useFieldName() {
       .join(' · ')
   }
 }
+function providerFor(value: string) {
+  return (Object.keys(providers) as Provider[]).find(
+    (key) => providers[key] === value,
+  )
+}
 function readable(value: unknown, t: ReturnType<typeof useLabels>): string {
   if (value == null) return t('unset')
   if (typeof value === 'boolean') return t(value ? 'on' : 'off')
@@ -191,17 +196,15 @@ function readable(value: unknown, t: ReturnType<typeof useLabels>): string {
       ? value.map((v) => readable(v, t)).join('\n')
       : t('empty')
   if (typeof value !== 'string') return JSON.stringify(value)
-  const provider = (Object.keys(providers) as Provider[]).find(
-    (key) => providers[key] === value,
-  )
+  const provider = providerFor(value)
   return provider ? t(provider) + ' (DoH)' : value
 }
 function Fields({
   fields,
-  runtime = false,
+  singleColumn = false,
 }: {
   fields: Row[]
-  runtime?: boolean
+  singleColumn?: boolean
 }) {
   const t = useLabels()
   const fieldName = useFieldName()
@@ -306,20 +309,20 @@ function Fields({
     return <Typography variant="body2">{t('empty')}</Typography>
   return (
     <>
-      {runtime ? (
+      {singleColumn ? (
         table(fields, false)
       ) : changes.length ? (
         table(changes, true)
       ) : (
         <Typography variant="body2">{t('none')}</Typography>
       )}
-      {!runtime && unchanged.length > 0 && (
+      {!singleColumn && unchanged.length > 0 && (
         <Disclosure label={t('unchanged', unchanged.length)}>
           {() => table(unchanged, false)}
         </Disclosure>
       )}
       <Disclosure label={t('technical')}>
-        {() => table(fields, !runtime, true)}
+        {() => table(fields, !singleColumn, true)}
       </Disclosure>
     </>
   )
@@ -396,7 +399,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
         (state.verified ? t('runtime') : t('candidate')) + ' · ' + t(runtime)
       }
     >
-      {() => <Fields fields={fields} runtime />}
+      {() => <Fields fields={fields} singleColumn />}
     </Disclosure>
   )
   const apply = async () => {
@@ -534,7 +537,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                 {() => (
                   <Fields
                     fields={profileRows(p.original, p.original)}
-                    runtime
+                    singleColumn
                   />
                 )}
               </Disclosure>
@@ -854,9 +857,8 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
               </Typography>
             )}
             {probes.map((code, i) => {
-              const key = (Object.keys(providers) as Provider[]).find(
-                (k) => providers[k] === targets[i],
-              )!
+              const key = providerFor(targets[i])
+              if (!key) return null
               return (
                 <Typography
                   variant="caption"

@@ -24,7 +24,7 @@
     "runtime": "Current core settings",
     "scope": "System and app queries may bypass Mihomo",
     "shared": "Shared DNS",
-    "smart": "Auto keeps encrypted DNS, or select multiple providers",
+    "smart": "Auto adds Alibaba and Tencent as needed · Select one or more providers · Switching may change DNS results and routing",
     "custom": "DNS provider",
     "alibaba": "Alibaba",
     "tencent": "Tencent",

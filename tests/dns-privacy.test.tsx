@@ -128,6 +128,11 @@ test.each([
     expect(dialog.textContent?.includes('DNS 接管')).toBe(!advanced)
     expect(dialog.textContent).not.toContain('严格路由')
     expect(dialog.textContent).toContain('自动')
+    expect(
+      dialog
+        .querySelector('[aria-label*="阿里云和腾讯"]')
+        ?.getAttribute('aria-label'),
+    ).toMatch(/自动.*按需.*可多选.*可能改变解析结果和出口/)
     expect(dialog.textContent).not.toContain('Office')
     expect(button('一键优化').disabled).toBe(false)
     expect(invoke).toHaveBeenCalledTimes(1)
