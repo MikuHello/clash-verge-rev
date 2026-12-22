@@ -89,6 +89,13 @@ test.each([
         reasons: [],
       },
       {
+        path: 'tun.dns-mode',
+        before: 'custom',
+        after: 'custom',
+        status: 'unknown',
+        reasons: ['hijack'],
+      },
+      {
         path: 'tun.strict-route',
         before: false,
         after: false,
@@ -146,7 +153,7 @@ test.each([
     expect(dialog.textContent).toContain(
       advanced ? '无法确认是否已加密' : '明文解析',
     )
-    expect(dialog.textContent).not.toContain('配置达标')
+    expect(dialog.textContent).not.toContain(settings.dnsPrivacy.safe)
     expect(dialog.textContent?.includes('DNS 接管')).toBe(!advanced)
     expect(dialog.textContent).not.toContain('严格路由')
     expect(dialog.textContent).toContain('自动')
@@ -162,6 +169,9 @@ test.each([
     expect(dialog.querySelector('[aria-label*="example.com"]')).toBeNull()
     expect(dialog.querySelector('[aria-label="不支持测试"]')).toBeNull()
     if (!advanced) {
+      expect(dialog.textContent).toContain(
+        settings.dnsPrivacy.interceptionUnknown,
+      )
       await act(async () => button('测试连通性').click())
       expect(dialog.textContent).toContain('腾讯 · 不支持测试')
       expect(dialog.textContent).toContain('Google · 超时')
@@ -233,7 +243,9 @@ test.each([
           table.textContent.includes('主 DNS'),
         )?.textContent,
       ).toContain('阿里云 (DoH)Google (DoH)')
-      expect(dialog.querySelector('[aria-label="配置达标"]')).toBeNull()
+      expect(
+        dialog.querySelector(`[aria-label="${settings.dnsPrivacy.safe}"]`),
+      ).toBeNull()
       expect(button('一键优化').disabled).toBe(false)
     }
     await act(async () => button('一键优化').click())
@@ -254,12 +266,35 @@ test.each([
       advanced ? '已为 1 个订阅保存 DNS 设置' : '已为 2 个订阅保存 DNS 设置',
     )
     expect(dialog.textContent).toContain(
-      advanced ? '当前订阅已应用新设置' : '无法确认新设置是否已生效',
+      advanced ? '当前订阅已应用新设置' : '当前订阅继续使用原来的 DNS',
     )
+    expect(dialog.textContent).not.toContain(settings.dnsPrivacy.unverified)
     if (advanced) expect(dialog.textContent).toContain('接管不完整')
-    expect(dialog.textContent?.includes('当前订阅的 DNS 未更改')).toBe(
-      !advanced,
-    )
+    if (!advanced) {
+      for (const current of [true, false]) {
+        const profiles = preview.profiles.slice(1)
+        vi.mocked(invoke)
+          .mockResolvedValueOnce({
+            ...preview,
+            profiles: [{ ...profiles[0]!, current }, profiles[1]],
+          })
+          .mockResolvedValueOnce({
+            saved: ['b', 'c'],
+            verified: false,
+            runtime: null,
+            listener_unverified: false,
+          })
+        await act(async () => button('重新检查').click())
+        await act(async () => button('一键优化').click())
+        expect(dialog.textContent).toContain('已为 2 个订阅保存 DNS 设置')
+        expect(
+          dialog.textContent?.includes(settings.dnsPrivacy.unverified),
+        ).toBe(current)
+        expect(dialog.textContent).not.toContain(
+          settings.dnsPrivacy.currentKept,
+        )
+      }
+    }
     const tunPreview: Preview = {
       ...preview,
       profiles: advanced ? [] : preview.profiles,

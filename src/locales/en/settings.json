@@ -85,7 +85,6 @@
     "strictRoute": "Strict routing helps prevent DNS bypass but may affect VPNs or virtual machines",
     "autoRedirect": "Auto redirect changes forwarding rules",
     "native": "Native mode changes system DNS",
-    "hijack": "DNS interception off",
     "tcp": "TCP 53 not intercepted",
     "compare": "Compare settings",
     "technical": "Technical details",

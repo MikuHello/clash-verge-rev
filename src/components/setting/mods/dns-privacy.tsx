@@ -268,7 +268,7 @@ function Fields({
     strictRoute: t('strictRoute'),
     autoRedirect: t('autoRedirect'),
     native: t('native'),
-    hijack: t('hijack'),
+    hijack: t('interceptionUnknown'),
     tcp: t('tcp'),
   }
   const changes = fields.filter(changed)
@@ -428,8 +428,8 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const planned = preview?.plan.fields ?? []
   const dns = planned.filter((f) => !f.path.startsWith('tun.'))
   const tun = planned.filter((f) => f.path.startsWith('tun.'))
-  const hasChanges =
-    summary.changed || preview?.sharedChanged || tun.some(changed)
+  const tunChanged = tun.some(changed)
+  const hasChanges = summary.changed || preview?.sharedChanged || tunChanged
   const targets = preview ? probeTargets(preview.plan.shared) : []
   const canStrengthen = !tun.some((f) => f.reasons.includes('autoRoute'))
   const state = result ?? preview
@@ -453,13 +453,13 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
           !!current &&
           !currentSaved &&
           (preview.sharedChanged || report.saved.length > 0),
-        feedback: !report.verified
-          ? 'unverified'
-          : currentSaved
-            ? 'loaded'
-            : tun.some(changed)
-              ? 'tunApplied'
-              : undefined,
+        feedback: !(currentSaved || tunChanged)
+          ? undefined
+          : !report.verified
+            ? 'unverified'
+            : currentSaved
+              ? 'loaded'
+              : 'tunApplied',
       })
     } catch (e) {
       setError(errors.find((code) => code === e) ?? 'failed')
@@ -637,6 +637,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
       ] as const
     ).find((key) => reasons.includes(key))
     const message = () => {
+      if (reason === 'hijack') return t('interceptionUnknown')
       if (reason === 'tcp') return t('incomplete')
       if (reason === 'certificate') return t('skip')
       if (reason === 'strictRoute') return t('strictOff')

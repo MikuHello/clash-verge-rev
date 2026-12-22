@@ -483,7 +483,6 @@ export const translationKeys = [
   'settings.dnsPrivacy.strictRoute',
   'settings.dnsPrivacy.autoRedirect',
   'settings.dnsPrivacy.native',
-  'settings.dnsPrivacy.hijack',
   'settings.dnsPrivacy.tcp',
   'settings.dnsPrivacy.compare',
   'settings.dnsPrivacy.technical',

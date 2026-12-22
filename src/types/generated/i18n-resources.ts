@@ -834,7 +834,6 @@ export interface TranslationResources {
         field: string
         filter: string
         google: string
-        hijack: string
         incomplete: string
         inherits: string
         intercept: string
