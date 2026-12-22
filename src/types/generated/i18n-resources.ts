@@ -798,37 +798,50 @@ export interface TranslationResources {
         autoRoute: string
         before: string
         bootstrap: string
+        bootstrapServers: string
         busy: string
         cancel: string
         candidate: string
         certificate: string
+        changeCount: string
         check: string
         checking: string
         cloudflare: string
+        compare: string
         confirmation: string
+        confirmed: string
         count: string
         current: string
         custom: string
+        directServers: string
         disable: string
         disabled: string
+        dnsEnabled: string
         ecs: string
         edit: string
+        empty: string
         enable: string
+        excluded: string
         exclusions: string
         failed: string
+        fallback: string
         filter: string
         google: string
         hijack: string
         inherits: string
+        intercept: string
         invalid: string
         listen: string
         listenConflict: string
         listenUnverified: string
         loaded: string
         manual: string
+        mode: string
+        more: string
         na: string
         native: string
         network: string
+        next: string
         none: string
         notice: string
         off: string
@@ -836,16 +849,27 @@ export interface TranslationResources {
         on: string
         ordinary: string
         original: string
+        otherProfiles: string
         pending: string
         plaintext: string
+        planned: string
         policy: string
+        policyServers: string
         presetSkipped: string
+        previewShared: string
+        primary: string
+        primaryChange: string
+        profileChange: string
         profiles: string
         proxyLoop: string
+        proxyPolicy: string
+        proxyServers: string
         replace: string
+        reset: string
         restore: string
         restored: string
         restoreFailed: string
+        review: string
         risk: string
         route: string
         routing: string
@@ -862,14 +886,19 @@ export interface TranslationResources {
         strictRoute: string
         targeted: string
         tcp: string
+        technical: string
         tencent: string
         test: string
+        testing: string
         timeout: string
         title: string
         tun: string
+        unchanged: string
         unknown: string
+        unset: string
         unsupported: string
         untested: string
+        waiting: string
         warning: string
       }
       feedback: {

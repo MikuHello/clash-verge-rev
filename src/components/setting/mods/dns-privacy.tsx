@@ -1,5 +1,9 @@
-import { ChevronRightRounded } from '@mui/icons-material'
+import { ChevronRightRounded, ExpandMoreRounded } from '@mui/icons-material'
 import {
+  Accordion,
+  AccordionSummary,
+  AccordionDetails,
+  Alert,
   Box,
   Button,
   Checkbox,
@@ -12,7 +16,7 @@ import {
   RadioGroup,
   Typography,
 } from '@mui/material'
-import { useRef, useState } from 'react'
+import { type ReactNode, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { DialogRef } from '@/components/base'
@@ -54,7 +58,8 @@ function useLabels() {
   const { t } = useTranslation()
   return (
     key: keyof TranslationResources['translation']['settings']['dnsPrivacy'],
-  ) => t(`settings.dnsPrivacy.${key}` as const)
+    n?: number | string,
+  ) => t(`settings.dnsPrivacy.${key}` as const, { n })
 }
 const format = (value: unknown) =>
   Array.isArray(value) &&
@@ -103,6 +108,96 @@ function Values({ before, after }: { before: unknown; after?: unknown }) {
   )
 }
 
+function Section({
+  title,
+  hint,
+  children,
+  expanded = false,
+}: {
+  title: string
+  hint?: string
+  children: ReactNode
+  expanded?: boolean
+}) {
+  return (
+    <Accordion
+      defaultExpanded={expanded}
+      disableGutters
+      elevation={0}
+      sx={{
+        bgcolor: 'transparent',
+        '&:before': { display: 'none' },
+        borderTop: 1,
+        borderColor: 'divider',
+      }}
+    >
+      <AccordionSummary
+        expandIcon={<ExpandMoreRounded />}
+        sx={{
+          px: 0,
+          '& .MuiAccordionSummary-content': {
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            gap: 1,
+            mr: 1,
+          },
+        }}
+      >
+        <Typography component="span" variant="subtitle2">
+          {title}
+        </Typography>
+        {hint && (
+          <Typography component="span" variant="body2" color="text.secondary">
+            {hint}
+          </Typography>
+        )}
+      </AccordionSummary>
+      <AccordionDetails sx={{ px: 0, pt: 0 }}>{children}</AccordionDetails>
+    </Accordion>
+  )
+}
+
+function useFieldName() {
+  const { t: translate } = useTranslation()
+  const t = useLabels()
+  const names: Record<string, string> = {
+    'dns.enable': t('dnsEnabled'),
+    'dns.nameserver': t('primary'),
+    'dns.default-nameserver': t('bootstrapServers'),
+    'dns.fallback': t('fallback'),
+    'dns.proxy-server-nameserver': t('proxyServers'),
+    'dns.direct-nameserver': t('directServers'),
+    'dns.nameserver-policy': t('policyServers'),
+    'dns.proxy-server-nameserver-policy': t('proxyPolicy'),
+    'dns.listen': translate('settings.modals.dns.fields.listen'),
+    'tun.enable': translate('settings.modals.tun.title'),
+    'tun.dns-hijack': t('intercept'),
+    'tun.auto-route': translate('settings.modals.tun.fields.autoRoute'),
+    'tun.route-exclude-address': t('excluded'),
+    'tun.dns-mode': t('mode'),
+    'tun.strict-route': translate('settings.modals.tun.fields.strictRoute'),
+    'tun.auto-redirect': translate('settings.modals.tun.fields.autoRedirect'),
+  }
+  return (path: string) => {
+    const [group, key, ...rule] = path.split('.')
+    return [names[group + '.' + key] ?? t('more'), rule.join('.')]
+      .filter(Boolean)
+      .join(' · ')
+  }
+}
+function readable(value: unknown, t: ReturnType<typeof useLabels>): string {
+  if (value == null) return t('unset')
+  if (typeof value === 'boolean') return t(value ? 'on' : 'off')
+  if (Array.isArray(value))
+    return value.length
+      ? value.map((v) => readable(v, t)).join(', ')
+      : t('empty')
+  if (typeof value !== 'string') return t('technical')
+  const provider = (Object.keys(providers) as Provider[]).find(
+    (key) => providers[key] === value,
+  )
+  return provider ? t(provider) + ' (DoH)' : value
+}
 function Fields({
   fields,
   runtime = false,
@@ -111,6 +206,7 @@ function Fields({
   runtime?: boolean
 }) {
   const t = useLabels()
+  const fieldName = useFieldName()
   const reasons: Record<string, string> = {
     disabled: t('disabled'),
     plaintext: t('plaintext'),
@@ -136,22 +232,36 @@ function Fields({
   return fields.map((field) => {
     const diff = !runtime && changed(field)
     return (
-      <details key={field.path} open={diff}>
-        <summary>
-          {field.path} ·{' '}
-          <Typography
-            component="span"
-            variant="body2"
-            color={field.status === 'risk' ? 'warning.main' : 'text.secondary'}
-          >
-            {t(field.status)}{' '}
-            {field.reasons
-              .map((reason) => reasons[reason] ?? t('unknown'))
-              .join(' · ')}
+      <Box key={field.path} sx={{ py: 1 }}>
+        <Typography variant="body2" sx={{ fontWeight: 600 }}>
+          {fieldName(field.path)}
+        </Typography>
+        {diff && (
+          <Typography variant="body2">
+            <Box component="span" color="text.secondary">
+              {readable(field.before, t)}
+            </Box>{' '}
+            → {readable(field.after, t)}
           </Typography>
-        </summary>
-        <Values before={field.before} after={diff ? field.after : undefined} />
-      </details>
+        )}
+        <Typography
+          variant="body2"
+          color={field.status === 'risk' ? 'warning.main' : 'text.secondary'}
+        >
+          {[
+            t(field.status),
+            ...field.reasons.map((reason) => reasons[reason] ?? t('unknown')),
+          ].join(' · ')}
+        </Typography>
+        <details>
+          <summary>{t('technical')}</summary>
+          <code>{field.path}</code>
+          <Values
+            before={field.before}
+            after={diff ? field.after : undefined}
+          />
+        </details>
+      </Box>
     )
   })
 }
@@ -267,50 +377,74 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
     const choice = decisions.get(p.uid)
     const next = p.special ? (choice ?? p.enabled) : true
     const required = summary.required.includes(p)
+    const title = [p.name || p.uid, p.current && t('current')]
+      .filter(Boolean)
+      .join(' · ')
+    if (p.pending)
+      return (
+        <Alert key={p.uid} severity="error" sx={{ my: 1 }}>
+          {title} — {t('pending')}
+        </Alert>
+      )
     return (
-      <details key={p.uid} open={p === summary.required[0]}>
-        <summary>
-          {p.name || p.uid} {p.current && '· ' + t('current')} ·{' '}
-          {p.pending
-            ? t('pending')
-            : status(p.enabled) + ' → ' + (required ? '?' : status(next))}
-        </summary>
-        {!p.pending && (
-          <>
-            {p.special && (
-              <>
-                <details>
-                  <summary>{t('original')}</summary>
-                  <Values before={p.original} />
-                </details>
-                <RadioGroup
-                  value={choice === undefined ? '' : String(choice)}
-                  onChange={(_, v) =>
-                    setDecisions(new Map(decisions).set(p.uid, v === 'true'))
-                  }
-                >
-                  <FormControlLabel
-                    control={<Radio size="small" />}
-                    value="true"
-                    label={t('enable')}
-                  />
-                  <FormControlLabel
-                    control={<Radio size="small" />}
-                    value="false"
-                    label={t('disable')}
-                  />
-                </RadioGroup>
-              </>
-            )}
-            <Values
-              before={p.before}
-              after={required || next ? p.after : p.original}
+      <Box
+        key={p.uid}
+        ref={p === summary.required[0] ? nextRef : undefined}
+        sx={{ py: 1.25, borderTop: 1, borderColor: 'divider' }}
+      >
+        <Typography variant="subtitle2">{title}</Typography>
+        <Typography variant="body2" color="text.secondary">
+          {required ? t('waiting') : status(p.enabled) + ' → ' + status(next)}
+        </Typography>
+        {p.special && (
+          <RadioGroup
+            row
+            aria-label={title}
+            value={required ? '' : String(next)}
+            onChange={(_, v) =>
+              setDecisions(new Map(decisions).set(p.uid, v === 'true'))
+            }
+          >
+            <FormControlLabel
+              control={<Radio size="small" />}
+              value="true"
+              label={t('enable')}
             />
-          </>
+            <FormControlLabel
+              control={<Radio size="small" />}
+              value="false"
+              label={t('disable')}
+            />
+          </RadioGroup>
         )}
-      </details>
+        <details>
+          <summary>{required ? t('previewShared') : t('compare')}</summary>
+          <Values before={p.before} after={next ? p.after : p.original} />
+        </details>
+        {p.special && (
+          <details>
+            <summary>{t('original')}</summary>
+            <Values before={p.original} />
+          </details>
+        )}
+      </Box>
     )
   }
+  const nextRef = useRef<HTMLDivElement>(null)
+  const review = t('review', summary.required.length)
+  const fieldName = useFieldName()
+  const changes = planned.filter(changed)
+  const primary = changes.find((f) => f.path === 'dns.nameserver')
+  const others = changes
+    .filter((f) => f !== primary)
+    .map((f) => fieldName(f.path))
+  if (summary.changed) others.push(t('profileChange'))
+  const remaining = special.filter(
+    (p) => !p.pending && !(p.enabled && preview?.sharedChanged),
+  )
+  const affected = special.filter(
+    (p) => !p.pending && p.enabled && preview?.sharedChanged,
+  )
   return (
     <>
       <DnsViewer ref={dnsRef} />
@@ -326,6 +460,13 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
         open={open}
         fullWidth
         maxWidth="sm"
+        sx={{
+          '& .MuiDialog-paper': {
+            m: { xs: 1, sm: 4 },
+            width: { xs: 'calc(100% - 16px)', sm: '100%' },
+            maxHeight: 'calc(100% - 32px)',
+          },
+        }}
         onClose={close}
         aria-labelledby="privacy-title"
       >
@@ -335,12 +476,10 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
           sx={{
             fontSize: 14,
             overflowWrap: 'anywhere',
-            '& summary': { cursor: 'pointer', py: 0.7 },
-            '& details details': { pl: 1.5 },
-            '& > fieldset > details': {
-              borderBottom: 1,
-              borderColor: 'divider',
-              py: 0.75,
+            '& summary': {
+              cursor: 'pointer',
+              py: 0.6,
+              color: 'text.secondary',
             },
             '& .MuiFormControlLabel-label': { fontSize: 14 },
           }}
@@ -352,7 +491,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
           )}
           {result && (
             <Typography role="status">
-              {t('saved')} · {result.saved.length} ·{' '}
+              {t('saved', result.saved.length)} ·{' '}
               {result.verified ? t('loaded') : t('unknown')}
             </Typography>
           )}
@@ -368,20 +507,78 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
               disabled={!!busy}
               sx={{ p: 0, m: 0, minWidth: 0, border: 0 }}
             >
-              <Typography variant="body2">
-                {t('count')} · {summary.enabled - summary.required.length}
-                {summary.required.length > 0 && '–' + summary.enabled} /{' '}
-                {profiles.length}
-              </Typography>
-              <details open>
-                <summary>
-                  <strong>{t('shared')}</strong> · {dns.filter(changed).length}
-                </summary>
-                <Typography variant="body2" color="text.secondary">
-                  {options.presets.length ? t('replace') : t('smart')}
+              <Box sx={{ pb: 2 }}>
+                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
+                  {hasChanges ? t('planned') : t('none')}
                 </Typography>
+                {primary && (
+                  <Typography variant="body2">
+                    {t('primaryChange', readable(primary.after, t))}
+                  </Typography>
+                )}
+                {others.length > 0 && (
+                  <Typography variant="body2">{others.join(' · ')}</Typography>
+                )}
+                <Typography variant="body2" color="text.secondary">
+                  {t(
+                    summary.required.length ? 'count' : 'confirmed',
+                    summary.enabled - summary.required.length,
+                  )}
+                </Typography>
+              </Box>
+              {special.filter((p) => p.pending).map(renderProfile)}
+              {(special.length > 0 || ordinary.some((p) => !p.enabled)) && (
+                <Alert severity="warning" sx={{ mb: 1 }}>
+                  {t('warning')}
+                </Alert>
+              )}
+              {affected.length > 0 && (
+                <>
+                  <Typography
+                    variant="subtitle1"
+                    sx={{ my: 1, fontWeight: 600 }}
+                  >
+                    {summary.required.length ? review : t('special')}
+                  </Typography>
+                  {affected.map(renderProfile)}
+                </>
+              )}
+              {remaining.length > 0 && (
+                <Section
+                  title={t(affected.length ? 'otherProfiles' : 'special')}
+                >
+                  {remaining.map(renderProfile)}
+                </Section>
+              )}
+              {ordinary.length > 0 && (
+                <Section title={t('ordinary', ordinary.length)}>
+                  {ordinary.map(renderProfile)}
+                </Section>
+              )}
+              {decisions.size > 0 && (
+                <Typography
+                  variant="body2"
+                  color="text.secondary"
+                  sx={{ my: 1 }}
+                >
+                  {t('reset')}
+                </Typography>
+              )}
+              <Section
+                title={t('shared')}
+                hint={
+                  dns.some(changed)
+                    ? t('changeCount', dns.filter(changed).length)
+                    : t('unchanged')
+                }
+                expanded={!affected.length}
+              >
+                <Fields fields={dns.filter(changed)} />
                 <details open={!!options.presets.length}>
                   <summary>{t('custom')}</summary>
+                  <Typography variant="body2" color="text.secondary">
+                    {t('smart')} {options.presets.length > 0 && t('replace')}
+                  </Typography>
                   {(Object.keys(providers) as Provider[]).map((provider) => (
                     <FormControlLabel
                       key={provider}
@@ -397,7 +594,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                   ))}
                 </details>
                 <Fields
-                  fields={dns.filter((f) => changed(f) || f.status !== 'safe')}
+                  fields={dns.filter((f) => !changed(f) && f.status !== 'safe')}
                 />
                 {dns.some((f) => !changed(f) && f.status === 'safe') && (
                   <details>
@@ -449,38 +646,18 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                     {probes.some((s) => s !== 'ok') && t('routing')}
                   </Typography>
                 )}
-              </details>
-              <details
-                open={special.length > 0 || ordinary.some((p) => !p.enabled)}
+              </Section>
+              <Section
+                title={t('tun')}
+                hint={
+                  tun.some(changed)
+                    ? t('changeCount', tun.filter(changed).length)
+                    : tun.some((f) => f.status !== 'na')
+                      ? t('unchanged')
+                      : t('na')
+                }
+                expanded={tun.some(changed) && !affected.length}
               >
-                <summary>
-                  <strong>{t('profiles')}</strong> · {profiles.length}
-                </summary>
-                <Typography color="text.secondary" variant="body2">
-                  {t('warning')}
-                </Typography>
-                {special.length > 0 && (
-                  <Typography variant="subtitle2">
-                    {t('special')} · {special.length}
-                  </Typography>
-                )}
-                {special.map(renderProfile)}
-                {ordinary.length > 0 && (
-                  <details>
-                    <summary>
-                      {t('ordinary')} · {ordinary.length}
-                    </summary>
-                    {ordinary.map(renderProfile)}
-                  </details>
-                )}
-              </details>
-              <details open={tun.some(changed)}>
-                <summary>
-                  <strong>{t('tun')}</strong> ·{' '}
-                  {tun.length && tun.some((f) => f.status !== 'na')
-                    ? tun.filter(changed).length
-                    : t('na')}
-                </summary>
                 <Fields fields={tun} />
                 {canStrengthen &&
                   tun.some((f) =>
@@ -509,7 +686,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                 >
                   {t('edit')}
                 </Button>
-              </details>
+              </Section>
               {details}
               <Typography variant="caption" color="text.secondary">
                 {t('scope')}
@@ -517,19 +694,34 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
             </Box>
           )}
         </DialogContent>
-        <DialogActions sx={{ flexWrap: 'wrap' }}>
+        <DialogActions
+          sx={{
+            flexWrap: 'wrap',
+            px: 2,
+            py: 1.5,
+            '& .MuiButton-text': { color: 'text.primary' },
+          }}
+        >
           <Typography
-            sx={{ mr: 'auto', pl: 1 }}
+            sx={{ mr: 'auto', width: { xs: '100%', sm: 'auto' } }}
             variant="caption"
             role="status"
           >
             {busy
-              ? t(busy)
+              ? t(busy === 'test' ? 'testing' : busy)
               : preview &&
                 (summary.blocked
                   ? t(summary.blocked)
                   : !hasChanges && t('none'))}
           </Typography>
+          {affected.length > 1 && !!summary.required.length && (
+            <Button
+              disabled={!!busy}
+              onClick={() => nextRef.current?.querySelector('input')?.focus()}
+            >
+              {t('next')}
+            </Button>
+          )}
           <Button disabled={busy === 'applying'} onClick={close}>
             {t('cancel')}
           </Button>
