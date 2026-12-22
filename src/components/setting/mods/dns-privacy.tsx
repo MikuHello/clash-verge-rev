@@ -25,7 +25,6 @@ import { Switch } from '@/components/base/base-switch'
 import { TooltipIcon } from '@/components/base/base-tooltip-icon'
 import {
   applyPrivacy,
-  configurationStatus,
   previewPrivacy,
   probePrivacy,
   runtimeStatus,
@@ -277,8 +276,9 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const [preview, setPreview] = useState<Preview>()
   const [busy, setBusy] = useState<'checking' | 'applying' | 'test'>()
   const [error, setError] = useState<(typeof errors)[number]>()
-  const [result, setResult] =
-    useState<Awaited<ReturnType<typeof applyPrivacy>>>()
+  const [result, setResult] = useState<
+    Awaited<ReturnType<typeof applyPrivacy>> & { currentKept: boolean }
+  >()
   const [probes, setProbes] = useState<
     Awaited<ReturnType<typeof probePrivacy>>[]
   >([])
@@ -330,7 +330,6 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
     : state.verified
       ? t('runtime')
       : t('config')
-  const inspection = configurationStatus(fields)
   const runtime = runtimeStatus(!!state?.verified, fields)
   const details = state?.runtime && fields.length > 0 && (
     <details>
@@ -344,7 +343,13 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
     if (!preview || busy || summary.blocked || !hasChanges) return
     setBusy('applying')
     try {
-      setResult(await applyPrivacy(options, preview.token, summary.choices))
+      const report = await applyPrivacy(options, preview.token, summary.choices)
+      setResult({
+        ...report,
+        currentKept: profiles.some(
+          (p) => p.current && p.special && !decisions.has(p.uid),
+        ),
+      })
     } catch (e) {
       setError(errors.find((code) => code === e) ?? 'failed')
     } finally {
@@ -450,14 +455,24 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
     (p) => p.special && !p.pending && !decisions.has(p.uid),
   )
   const statusRow = (label: string, hint: string, group: Field[]) => {
-    const status = configurationStatus(group)
+    const status = runtimeStatus(!!state?.verified, group)
+    const risks = group.filter((field) => field.status === 'risk')
+    const reason = (
+      ['disabled', 'plaintext', 'tcp', 'certificate'] as const
+    ).find((key) => risks.some((field) => field.reasons.includes(key)))
     return (
       <SettingItem label={label} extra={<TooltipIcon title={hint} />}>
         <Typography
           variant="body2"
           color={status === 'risk' ? 'warning.main' : 'text.secondary'}
         >
-          {t(status)}
+          {t(
+            reason === 'tcp'
+              ? 'incomplete'
+              : reason === 'certificate'
+                ? 'skip'
+                : (reason ?? status),
+          )}
         </Typography>
       </SettingItem>
     )
@@ -514,26 +529,32 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                 label={
                   <strong role="status">
                     {result
-                      ? t('saved') +
-                        ' · ' +
-                        t(result.verified ? 'loaded' : 'unverified')
-                      : source +
-                        ' · ' +
-                        t(
-                          inspection === 'risk'
-                            ? 'risk'
-                            : hasChanges
-                              ? 'planned'
-                              : inspection,
-                        )}
+                      ? result.saved.length
+                        ? t('saved', result.saved.length)
+                        : t('settingsSaved')
+                      : hasChanges
+                        ? t('planned')
+                        : t(runtime)}
                   </strong>
                 }
                 extra={
                   <TooltipIcon
-                    title={t(state.verified ? 'runtime' : 'candidate')}
+                    title={
+                      state.verified
+                        ? t('runtime')
+                        : result
+                          ? t('candidate')
+                          : source + ' · ' + t('candidate')
+                    }
                   />
                 }
               />
+              {result && (
+                <Typography variant="body2">
+                  {result.currentKept && t('currentKept') + ' · '}
+                  {t(result.verified ? 'loaded' : 'unverified')}
+                </Typography>
+              )}
               {fields.length > 0 &&
                 statusRow(
                   t('encryption'),

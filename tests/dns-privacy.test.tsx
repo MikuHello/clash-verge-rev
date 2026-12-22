@@ -36,10 +36,12 @@ test.each([
       fields: [
         {
           path: 'dns.nameserver',
-          before: ['192.0.2.3'],
+          before: advanced
+            ? ['https://dns.alidns.com/dns-query']
+            : ['192.0.2.3'],
           after: ['https://dns.google/dns-query'],
-          status: 'risk',
-          reasons: ['plaintext'],
+          status: advanced ? 'safe' : 'risk',
+          reasons: advanced ? [] : ['plaintext'],
         },
       ],
       shared: {},
@@ -81,8 +83,21 @@ test.each([
     .mockResolvedValueOnce(preview)
     .mockResolvedValueOnce({
       saved: advanced ? ['a'] : [],
-      verified: false,
-      runtime: null,
+      verified: advanced,
+      runtime: advanced
+        ? {
+            ...preview.plan,
+            fields: [
+              {
+                path: 'tun.dns-hijack',
+                before: ['any:53'],
+                after: ['any:53'],
+                status: 'risk',
+                reasons: ['tcp'],
+              },
+            ],
+          }
+        : null,
       listener_unverified: false,
     })
   const button = (label: string) =>
@@ -94,8 +109,10 @@ test.each([
     await act(async () => button('检查').click())
     const dialog = document.querySelector('[role="dialog"]')!
     expect(dialog.textContent).toContain('DNS 加密')
-    expect(dialog.textContent).toContain('共享配置')
-    expect(dialog.textContent).toContain('发现风险')
+    expect(dialog.textContent).toContain('可以优化')
+    expect(dialog.textContent).not.toContain('共享配置')
+    expect(dialog.textContent).toContain(advanced ? '无法确认' : '明文解析')
+    expect(dialog.textContent).not.toContain('配置达标')
     expect(dialog.textContent?.includes('DNS 接管')).toBe(!advanced)
     expect(dialog.textContent).not.toContain('严格路由')
     expect(dialog.textContent).toContain('自动')
@@ -129,7 +146,14 @@ test.each([
         choices: advanced ? [{ uid: 'a', enabled: false }] : [],
       }),
     )
-    expect(dialog.textContent).toContain('已保存 · 未确认加载')
+    expect(dialog.textContent).toContain(
+      advanced ? '已保存 · 更新 1 个订阅' : '设置已保存',
+    )
+    expect(dialog.textContent).toContain(
+      advanced ? '当前订阅已加载' : '当前订阅未确认加载',
+    )
+    if (advanced) expect(dialog.textContent).toContain('接管不完整')
+    expect(dialog.textContent?.includes('当前订阅保留原 DNS')).toBe(!advanced)
   } finally {
     await act(async () => root.unmount())
     host.remove()

@@ -159,14 +159,15 @@ async fn scan_profiles(
             .and_then(|(text, path)| parse_profile(text, path).ok());
         let pending = parsed.is_none();
         let source = parsed.unwrap_or_default();
-        let enabled = if pending {
-            original.may_be_enabled(uid)
+        let (enabled, pinned, custom) = if pending {
+            let enabled = original.may_be_enabled(uid);
+            (enabled, original.snapshot(uid).filter(|_| enabled).cloned(), false)
         } else {
-            original.enabled(uid, &source)?
+            let state = original.inspect(uid, &source)?;
+            (state.enabled, state.pinned, state.source.is_some())
         };
-        let pinned = original.snapshot(uid).filter(|_| enabled);
         let special = pinned.is_some()
-            || DnsBatch::special(&source)?
+            || custom
             || source.get("hosts").and_then(Value::as_mapping).is_some_and(|hosts| {
                 !hosts.is_empty()
                     && shared
@@ -182,7 +183,7 @@ async fn scan_profiles(
             special,
             pending,
             before: if enabled {
-                overlay(&source, pinned.unwrap_or(shared))
+                overlay(&source, pinned.as_ref().unwrap_or(shared))
             } else {
                 source.clone()
             },
@@ -328,25 +329,26 @@ impl Batch {
                 enabled: profile.enabled,
                 current: profile.current,
                 pending: profile.pending,
+                pinned: profile.pinned,
             };
-            let choice = requested.remove(&profile.uid);
-            if choice.is_some() && (!profile.special || profile.pending) {
-                return Err("confirmation");
-            }
-            let update = state.decide(self.preview.shared_changed, choice)?;
-            // Persist an invalidated confirmation on apply so the old policy cannot silently reactivate later.
-            let invalidated = !profile.pending && !profile.enabled && self.original.may_be_enabled(&profile.uid);
-            if let Some(enabled) = update.or(invalidated.then_some(false)) {
-                next.set_enabled(&profile.uid, &profile.original, enabled)
-                    .map_err(|_| "failed")?;
-            }
-            if profile.special && profile.enabled && choice.is_none() {
-                if self.preview.shared_changed && !profile.pinned {
-                    next.pin(&profile.uid, &profile.original, &self.previous)
+            use decision::Action;
+            let uid = &profile.uid;
+            match state.decide(self.preview.shared_changed, requested.remove(uid))? {
+                Action::PinPrevious => next.pin(uid, &profile.original, &self.previous).map_err(|_| "failed")?,
+                Action::SetEnabled(enabled) => {
+                    next.set_enabled(uid, &profile.original, enabled)
                         .map_err(|_| "failed")?;
+                    saved.push(uid.clone());
                 }
-            } else if update.is_some() || self.preview.shared_changed && profile.enabled {
-                saved.push(profile.uid.clone());
+                Action::Skip => {
+                    // Clear invalidated confirmations so an old policy cannot silently reactivate.
+                    if !profile.pending && !profile.enabled && self.original.may_be_enabled(uid) {
+                        next.set_enabled(uid, &profile.original, false).map_err(|_| "failed")?;
+                    }
+                    if !profile.special && self.preview.shared_changed && profile.enabled {
+                        saved.push(uid.clone());
+                    }
+                }
             }
         }
         if !requested.is_empty() {
@@ -493,7 +495,7 @@ mod tests {
             "proxies: [{name: private}]\ndns: {nameserver-policy: {internal: [system]}}",
             path,
         )?;
-        assert!(DnsBatch::special(&profile)?);
+        assert!(DnsBatch::default().inspect("one", &profile)?.source.is_some());
         assert!(!profile.contains_key("proxies"));
         Ok(())
     }

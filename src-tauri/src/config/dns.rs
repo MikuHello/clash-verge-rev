@@ -100,8 +100,8 @@ impl DnsBatch {
             .map_or(self.legacy_enabled, |entry| entry.policy.enabled)
     }
 
-    pub fn special(profile: &Mapping) -> Result<bool> {
-        Ok(dns_override_source("", profile)?.is_some())
+    pub fn inspect(&self, uid: &str, profile: &Mapping) -> Result<DnsOverride> {
+        Ok(self.evaluate(uid, profile)?.0)
     }
 
     fn evaluate(&self, uid: &str, profile: &Mapping) -> Result<(DnsOverride, Option<ProfileDnsSettings>)> {
@@ -137,7 +137,7 @@ impl DnsBatch {
     }
 
     pub fn enabled(&self, uid: &str, profile: &Mapping) -> Result<bool> {
-        Ok(self.evaluate(uid, profile)?.0.enabled)
+        Ok(self.inspect(uid, profile)?.enabled)
     }
 
     pub fn snapshot(&self, uid: &str) -> Option<&Mapping> {

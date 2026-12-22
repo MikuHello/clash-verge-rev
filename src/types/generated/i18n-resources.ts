@@ -814,6 +814,7 @@ export interface TranslationResources {
         confirmation: string
         current: string
         currentConfig: string
+        currentKept: string
         custom: string
         directServers: string
         disable: string
@@ -833,6 +834,7 @@ export interface TranslationResources {
         filter: string
         google: string
         hijack: string
+        incomplete: string
         inherits: string
         intercept: string
         invalid: string
@@ -877,6 +879,7 @@ export interface TranslationResources {
         safe: string
         saved: string
         scope: string
+        settingsSaved: string
         shared: string
         sharedConfig: string
         skip: string
