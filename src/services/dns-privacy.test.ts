@@ -15,30 +15,22 @@ const special = {
   current: true,
   enabled: true,
   special: true,
+  pinned: false,
   pending: false,
   before: {},
   after: {},
   original: {},
 }
-it('requires explicit consent for each active special profile before changing the shared template', () => {
-  const other = { ...special, uid: 'b', current: false }
-  const unreadable = { ...other, uid: 'c', pending: true, enabled: false }
-  const ordinary = { ...other, uid: 'd', special: false }
-  const inactive = { ...other, uid: 'e', enabled: false }
-  expect(
-    summarize(
-      [special, other, unreadable, ordinary, inactive],
-      true,
-      new Map([['a', true]]),
-    ),
-  ).toMatchObject({
-    blocked: 'confirmation',
-    affected: [special, other],
-    required: [other],
-    remaining: [inactive],
-    ordinary: [ordinary],
-    pending: [unreadable],
-    enabled: 2,
+it('keeps special profiles by default and lets pinned profiles adopt unchanged shared DNS', () => {
+  const pinned = { ...special, uid: 'b', pinned: true }
+  expect(summarize([special, pinned], true, new Map())).toMatchObject({
+    blocked: null,
+    choices: [],
+    changed: false,
+  })
+  expect(summarize([pinned], false, new Map([['b', true]]))).toMatchObject({
+    changed: true,
+    choices: [{ uid: 'b', enabled: true }],
   })
 })
 it('includes ordinary profiles and explicitly enabled special profiles, without re-enabling opted out profiles', () => {
@@ -132,6 +124,9 @@ it('never confirms security for an unverified runtime or a partially unknown res
   )
   expect(runtimeStatus(true, [{ status: 'safe' }, { status: 'na' }])).toBe(
     'safe',
+  )
+  expect(runtimeStatus(true, [{ status: 'safe' }, { status: 'notice' }])).toBe(
+    'notice',
   )
   expect(runtimeStatus(true, [])).toBe('unknown')
 })

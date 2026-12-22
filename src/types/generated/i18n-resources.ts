@@ -789,11 +789,13 @@ export interface TranslationResources {
         }
       }
       dnsPrivacy: {
+        advanced: string
         after: string
         again: string
         alibaba: string
         apply: string
         applying: string
+        automatic: string
         autoRedirect: string
         autoRoute: string
         before: string
@@ -808,9 +810,8 @@ export interface TranslationResources {
         checking: string
         cloudflare: string
         compare: string
+        config: string
         confirmation: string
-        confirmed: string
-        count: string
         current: string
         currentConfig: string
         custom: string
@@ -818,10 +819,13 @@ export interface TranslationResources {
         disable: string
         disabled: string
         dnsEnabled: string
+        done: string
         ecs: string
         edit: string
         empty: string
         enable: string
+        encryption: string
+        encryptionHint: string
         excluded: string
         exclusions: string
         failed: string
@@ -832,6 +836,8 @@ export interface TranslationResources {
         inherits: string
         intercept: string
         invalid: string
+        keep: string
+        keepHint: string
         listen: string
         listenConflict: string
         listenUnverified: string
@@ -842,35 +848,28 @@ export interface TranslationResources {
         na: string
         native: string
         network: string
-        next: string
         none: string
         notice: string
         off: string
         ok: string
         on: string
-        ordinary: string
         original: string
-        otherProfiles: string
         pending: string
+        pinned: string
         plaintext: string
         planned: string
         policy: string
         policyServers: string
         presetSkipped: string
-        previewShared: string
         primary: string
-        primaryChange: string
-        profileChange: string
         profiles: string
         proxyLoop: string
         proxyPolicy: string
         proxyServers: string
-        replace: string
         reset: string
         restore: string
         restored: string
         restoreFailed: string
-        review: string
         risk: string
         route: string
         routing: string
@@ -879,12 +878,14 @@ export interface TranslationResources {
         saved: string
         scope: string
         shared: string
+        sharedConfig: string
         skip: string
         smart: string
         special: string
         stale: string
-        strengthen: string
         strictRoute: string
+        takeover: string
+        takeoverHint: string
         targeted: string
         tcp: string
         technical: string
@@ -894,12 +895,11 @@ export interface TranslationResources {
         timeout: string
         title: string
         tun: string
-        unchanged: string
         unknown: string
         unset: string
         unsupported: string
         untested: string
-        waiting: string
+        unverified: string
         warning: string
       }
       feedback: {

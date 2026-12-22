@@ -3,7 +3,8 @@ import {
   Accordion,
   AccordionSummary,
   AccordionDetails,
-  Alert,
+  MenuItem,
+  Select,
   Box,
   Button,
   Checkbox,
@@ -20,8 +21,11 @@ import { type ReactNode, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import type { DialogRef } from '@/components/base'
+import { Switch } from '@/components/base/base-switch'
+import { TooltipIcon } from '@/components/base/base-tooltip-icon'
 import {
   applyPrivacy,
+  configurationStatus,
   previewPrivacy,
   probePrivacy,
   runtimeStatus,
@@ -112,16 +116,13 @@ function Section({
   title,
   hint,
   children,
-  expanded = false,
 }: {
   title: string
   hint?: string
   children: ReactNode
-  expanded?: boolean
 }) {
   return (
     <Accordion
-      defaultExpanded={expanded}
       disableGutters
       elevation={0}
       sx={{
@@ -270,6 +271,7 @@ function Fields({
 export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const t = useLabels()
   const dnsRef = useRef<DialogRef>(null)
+  const [advanced, setAdvanced] = useState(false)
   const [open, setOpen] = useState(false)
   const [options, setOptions] = useState(defaults)
   const [preview, setPreview] = useState<Preview>()
@@ -285,6 +287,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const close = () => {
     if (busy === 'applying') return
     generationRef.current++
+    setAdvanced(false)
     setOpen(false)
     setPreview(undefined)
   }
@@ -311,7 +314,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   }
   const profiles = preview?.profiles ?? []
   const summary = summarize(profiles, !!preview?.sharedChanged, decisions)
-  const { affected, remaining, ordinary, pending } = summary
+
   const planned = preview?.plan.fields ?? []
   const dns = planned.filter((f) => !f.path.startsWith('tun.'))
   const tun = planned.filter((f) => f.path.startsWith('tun.'))
@@ -320,19 +323,21 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const targets = preview ? probeTargets(preview.plan.shared) : []
   const canStrengthen = !tun.some((f) => f.reasons.includes('autoRoute'))
   const state = result ?? preview
-  const fields = state?.runtime?.fields ?? []
+  const fields = state?.runtime?.fields ?? planned
+  const tunFields = fields.filter((f) => f.path.startsWith('tun.'))
+  const source = !state?.runtime
+    ? t('sharedConfig')
+    : state.verified
+      ? t('runtime')
+      : t('config')
+  const inspection = configurationStatus(fields)
   const runtime = runtimeStatus(!!state?.verified, fields)
-  const details = state && (
-    <details open={runtime !== 'safe'}>
+  const details = state?.runtime && fields.length > 0 && (
+    <details>
       <summary>
         {state.verified ? t('runtime') : t('candidate')} · {t(runtime)}
       </summary>
-      <Fields
-        fields={
-          state.verified ? fields : fields.filter((f) => f.status !== 'safe')
-        }
-        runtime
-      />
+      <Fields fields={fields} runtime />
     </details>
   )
   const apply = async () => {
@@ -365,46 +370,42 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
       setBusy(undefined)
     }
   }
-  const toggle = (provider: Provider, checked: boolean) =>
-    check({
-      ...options,
-      presets: checked
-        ? [...options.presets, provider]
-        : options.presets.filter((p) => p !== provider),
-    })
-  const status = (enabled: boolean) => t(enabled ? 'on' : 'off')
   const renderProfile = (p: Preview['profiles'][number]) => {
-    const choice = decisions.get(p.uid)
-    const next = p.special ? (choice ?? p.enabled) : true
-    const required = summary.required.includes(p)
+    const choice = p.special ? decisions.get(p.uid) : true
     const title = [p.name || p.uid, p.current && t('current')]
       .filter(Boolean)
       .join(' · ')
     if (p.pending)
       return (
-        <Alert key={p.uid} severity="error" sx={{ my: 1 }}>
+        <Typography key={p.uid} color="error">
           {title} — {t('pending')}
-        </Alert>
+        </Typography>
       )
     return (
-      <Box
-        key={p.uid}
-        ref={p === summary.required[0] ? nextRef : undefined}
-        sx={{ py: 1.25, borderTop: 1, borderColor: 'divider' }}
-      >
+      <Box key={p.uid} sx={{ py: 1 }}>
         <Typography variant="subtitle2">{title}</Typography>
-        <Typography variant="body2" color="text.secondary">
-          {required ? t('waiting') : status(p.enabled) + ' → ' + status(next)}
-        </Typography>
-        {p.special && (
+        {p.pinned && (
+          <Typography variant="body2" color="text.secondary">
+            {t('pinned')}
+          </Typography>
+        )}
+        {p.special ? (
           <RadioGroup
             row
             aria-label={title}
-            value={required ? '' : String(next)}
-            onChange={(_, v) =>
-              setDecisions(new Map(decisions).set(p.uid, v === 'true'))
-            }
+            value={String(choice ?? 'keep')}
+            onChange={(_, v) => {
+              const updates = new Map(decisions)
+              if (v === 'keep') updates.delete(p.uid)
+              else updates.set(p.uid, v === 'true')
+              setDecisions(updates)
+            }}
           >
+            <FormControlLabel
+              control={<Radio size="small" />}
+              value="keep"
+              label={t('keep')}
+            />
             <FormControlLabel
               control={<Radio size="small" />}
               value="true"
@@ -416,10 +417,17 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
               label={t('disable')}
             />
           </RadioGroup>
+        ) : (
+          <Typography variant="body2">{t('enable')}</Typography>
         )}
         <details>
-          <summary>{required ? t('previewShared') : t('compare')}</summary>
-          <Values before={p.before} after={next ? p.after : p.original} />
+          <summary>{t('compare')}</summary>
+          <Values
+            before={p.before}
+            after={
+              choice === undefined ? p.before : choice ? p.after : p.original
+            }
+          />
         </details>
         {p.special && (
           <details>
@@ -430,15 +438,30 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
       </Box>
     )
   }
-  const nextRef = useRef<HTMLDivElement>(null)
-  const review = t('review', summary.required.length)
   const fieldName = useFieldName()
-  const changes = planned.filter(changed)
-  const primary = changes.find((f) => f.path === 'dns.nameserver')
-  const others = changes
-    .filter((f) => f !== primary)
-    .map((f) => fieldName(f.path))
-  if (summary.changed) others.push(t('profileChange'))
+  const strengthen =
+    canStrengthen &&
+    tun.find((f) =>
+      f.reasons.some((r) =>
+        ['strictRoute', 'autoRedirect', 'native'].includes(r),
+      ),
+    )
+  const keeping = profiles.some(
+    (p) => p.special && !p.pending && !decisions.has(p.uid),
+  )
+  const statusRow = (label: string, hint: string, group: Field[]) => {
+    const status = configurationStatus(group)
+    return (
+      <SettingItem label={label} extra={<TooltipIcon title={hint} />}>
+        <Typography
+          variant="body2"
+          color={status === 'risk' ? 'warning.main' : 'text.secondary'}
+        >
+          {t(status)}
+        </Typography>
+      </SettingItem>
+    )
+  }
   return (
     <>
       <DnsViewer ref={dnsRef} />
@@ -453,7 +476,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
       <Dialog
         open={open}
         fullWidth
-        maxWidth="sm"
+        maxWidth="xs"
         sx={{
           '& .MuiDialog-paper': {
             m: { xs: 1, sm: 4 },
@@ -464,7 +487,9 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
         onClose={close}
         aria-labelledby="privacy-title"
       >
-        <DialogTitle id="privacy-title">{t('title')}</DialogTitle>
+        <DialogTitle id="privacy-title">
+          {t('title')} <TooltipIcon title={t('scope')} />
+        </DialogTitle>
         <DialogContent
           dividers
           sx={{
@@ -483,16 +508,46 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
               {t(error)}
             </Typography>
           )}
-          {result && (
-            <Typography role="status">
-              {t('saved', result.saved.length)} ·{' '}
-              {result.verified ? t('loaded') : t('unknown')}
-            </Typography>
+          {state && (
+            <>
+              <SettingItem
+                label={
+                  <strong role="status">
+                    {result
+                      ? t('saved') +
+                        ' · ' +
+                        t(result.verified ? 'loaded' : 'unverified')
+                      : source +
+                        ' · ' +
+                        t(
+                          inspection === 'risk'
+                            ? 'risk'
+                            : hasChanges
+                              ? 'planned'
+                              : inspection,
+                        )}
+                  </strong>
+                }
+                extra={
+                  <TooltipIcon
+                    title={t(state.verified ? 'runtime' : 'candidate')}
+                  />
+                }
+              />
+              {fields.length > 0 &&
+                statusRow(
+                  t('encryption'),
+                  t('encryptionHint'),
+                  fields.filter(
+                    (f) => f.path.startsWith('dns.') && f.path !== 'dns.listen',
+                  ),
+                )}
+              {tunFields.some((f) => f.status !== 'na') &&
+                statusRow(t('takeover'), t('takeoverHint'), tunFields)}
+            </>
           )}
           {result?.listener_unverified && (
-            <Typography role="status" variant="body2">
-              {t('listenUnverified')}
-            </Typography>
+            <Typography variant="body2">{t('listenUnverified')}</Typography>
           )}
           {result && details}
           {preview && (
@@ -501,129 +556,160 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
               disabled={!!busy}
               sx={{ p: 0, m: 0, minWidth: 0, border: 0 }}
             >
-              <Box sx={{ pb: 2 }}>
-                <Typography variant="subtitle1" sx={{ fontWeight: 600 }}>
-                  {hasChanges ? t('planned') : t('none')}
-                </Typography>
-                {primary && (
-                  <Typography variant="body2">
-                    {t('primaryChange', readable(primary.after, t))}
-                  </Typography>
-                )}
-                {others.length > 0 && (
-                  <Typography variant="body2">{others.join(' · ')}</Typography>
-                )}
-                <Typography variant="body2" color="text.secondary">
-                  {t(
-                    summary.required.length ? 'count' : 'confirmed',
-                    summary.enabled,
-                  )}
-                </Typography>
-              </Box>
-              {pending.map(renderProfile)}
-              {(ordinary.length < profiles.length ||
-                ordinary.some((p) => !p.enabled)) && (
-                <Alert severity="warning" sx={{ mb: 1 }}>
-                  {t('warning')}
-                </Alert>
-              )}
-              {affected.length > 0 && (
-                <>
-                  <Typography
-                    variant="subtitle1"
-                    sx={{ my: 1, fontWeight: 600 }}
-                  >
-                    {summary.required.length ? review : t('special')}
-                  </Typography>
-                  {affected.map(renderProfile)}
-                </>
-              )}
-              {remaining.length > 0 && (
-                <Section
-                  title={t(affected.length ? 'otherProfiles' : 'special')}
+              {keeping && (
+                <SettingItem
+                  label={t('special')}
+                  extra={<TooltipIcon title={t('keepHint')} />}
                 >
-                  {remaining.map(renderProfile)}
-                </Section>
-              )}
-              {ordinary.length > 0 && (
-                <Section title={t('ordinary', ordinary.length)}>
-                  {ordinary.map(renderProfile)}
-                </Section>
-              )}
-              {decisions.size > 0 && (
-                <Typography
-                  variant="body2"
-                  color="text.secondary"
-                  sx={{ my: 1 }}
-                >
-                  {t('reset')}
-                </Typography>
-              )}
-              <Section
-                title={t('shared')}
-                hint={
-                  dns.some(changed)
-                    ? t('changeCount', dns.filter(changed).length)
-                    : t('unchanged')
-                }
-                expanded={!affected.length}
-              >
-                <Fields fields={dns.filter(changed)} />
-                <details open={!!options.presets.length}>
-                  <summary>{t('custom')}</summary>
                   <Typography variant="body2" color="text.secondary">
-                    {t('smart')} {options.presets.length > 0 && t('replace')}
+                    {t('keep')}
                   </Typography>
+                </SettingItem>
+              )}
+              <SettingItem
+                label={t('custom')}
+                extra={<TooltipIcon title={t('smart')} />}
+              >
+                <Select<(Provider | 'automatic')[]>
+                  MenuProps={{
+                    slotProps: {
+                      paper: { sx: { border: 1, borderColor: 'divider' } },
+                    },
+                  }}
+                  multiple
+                  displayEmpty
+                  size="small"
+                  disabled={!!busy}
+                  value={options.presets}
+                  inputProps={{ 'aria-label': t('custom') }}
+                  sx={{ minWidth: 120, maxWidth: '55%' }}
+                  renderValue={(list) =>
+                    list.length
+                      ? list.map((p) => t(p)).join(', ')
+                      : t('automatic')
+                  }
+                  onChange={(e) => {
+                    const list = e.target.value
+                    if (Array.isArray(list))
+                      void check({
+                        ...options,
+                        presets: list.includes('automatic')
+                          ? []
+                          : list.filter((p) => p !== 'automatic'),
+                      })
+                  }}
+                >
+                  <MenuItem value="automatic">{t('automatic')}</MenuItem>
                   {(Object.keys(providers) as Provider[]).map((provider) => (
+                    <MenuItem key={provider} value={provider}>
+                      <Checkbox
+                        checked={options.presets.includes(provider)}
+                        size="small"
+                      />
+                      {t(provider)}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </SettingItem>
+              {dns.some((f) => f.reasons.includes('presetSkipped')) && (
+                <Typography variant="body2" color="warning.main">
+                  {t('presetSkipped')}
+                </Typography>
+              )}
+              <Button
+                fullWidth
+                aria-expanded={advanced}
+                sx={{
+                  justifyContent: 'space-between',
+                  px: 2,
+                  py: 1,
+                  color: 'text.primary',
+                }}
+                endIcon={
+                  advanced ? <ExpandMoreRounded /> : <ChevronRightRounded />
+                }
+                onClick={() => setAdvanced(!advanced)}
+              >
+                {t('advanced')}
+              </Button>
+              {advanced && (
+                <Box sx={{ px: 2 }}>
+                  {strengthen && (
+                    <SettingItem
+                      label={fieldName(strengthen.path)}
+                      extra={
+                        <TooltipIcon
+                          title={t(
+                            strengthen.path === 'tun.strict-route'
+                              ? 'strictRoute'
+                              : strengthen.path === 'tun.auto-redirect'
+                                ? 'autoRedirect'
+                                : 'native',
+                          )}
+                        />
+                      }
+                    >
+                      <Switch
+                        checked={options.strengthenTun}
+                        slotProps={{
+                          input: { 'aria-label': fieldName(strengthen.path) },
+                        }}
+                        onChange={(_, checked) =>
+                          check({ ...options, strengthenTun: checked })
+                        }
+                      />
+                    </SettingItem>
+                  )}
+                  {dns.some((f) => f.reasons.includes('certificate')) && (
                     <FormControlLabel
-                      key={provider}
-                      label={t(provider)}
+                      label={t('restore')}
                       control={
                         <Checkbox
-                          size="small"
-                          checked={options.presets.includes(provider)}
-                          onChange={(_, checked) => toggle(provider, checked)}
+                          checked={options.restoreCertificate}
+                          onChange={(_, checked) =>
+                            check({ ...options, restoreCertificate: checked })
+                          }
                         />
                       }
                     />
-                  ))}
-                </details>
-                <Fields
-                  fields={dns.filter((f) => !changed(f) && f.status !== 'safe')}
-                />
-                {dns.some((f) => !changed(f) && f.status === 'safe') && (
-                  <details>
-                    <summary>{t('safe')}</summary>
-                    <Fields
-                      fields={dns.filter(
-                        (f) => !changed(f) && f.status === 'safe',
-                      )}
-                    />
-                  </details>
-                )}
-                {dns.some((f) => f.reasons.includes('certificate')) && (
-                  <FormControlLabel
-                    label={t('restore')}
-                    control={
-                      <Checkbox
-                        checked={options.restoreCertificate}
-                        onChange={(_, checked) =>
-                          check({ ...options, restoreCertificate: checked })
-                        }
-                      />
-                    }
-                  />
-                )}
-                <Box>
-                  <Button
-                    size="small"
-                    onClick={() => {
-                      close()
-                      dnsRef.current?.open()
-                    }}
+                  )}
+                  {profiles.length > 0 && (
+                    <Section
+                      title={t('profiles')}
+                      hint={String(profiles.length)}
+                    >
+                      <Typography variant="body2" color="text.secondary">
+                        {t('warning')}
+                      </Typography>
+                      {profiles.map(renderProfile)}
+                    </Section>
+                  )}
+                  <Section
+                    title={t('compare')}
+                    hint={t('changeCount', planned.filter(changed).length)}
                   >
-                    {t('edit')}
-                  </Button>
+                    <Typography variant="subtitle2">{t('shared')}</Typography>
+                    <Fields fields={dns} />
+                    <Button
+                      onClick={() => {
+                        close()
+                        dnsRef.current?.open()
+                      }}
+                    >
+                      {t('edit')}
+                    </Button>
+                    <Typography variant="subtitle2">{t('tun')}</Typography>
+                    <Fields fields={tun} />
+                    <Button
+                      onClick={() => {
+                        close()
+                        openTun()
+                      }}
+                    >
+                      {t('edit')}
+                    </Button>
+                  </Section>
+                  {details}
                   <Button
                     size="small"
                     disabled={!!busy || !targets.length}
@@ -634,58 +720,17 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                   {probes.length
                     ? [...new Set(probes)].map((code) => t(code)).join(' · ')
                     : t('untested')}
-                </Box>
-                {targets.length > 0 && (
-                  <Typography variant="caption">
-                    {t('manual')}{' '}
-                    {probes.some((s) => s !== 'ok') && t('routing')}
-                  </Typography>
-                )}
-              </Section>
-              <Section
-                title={t('tun')}
-                hint={
-                  tun.some(changed)
-                    ? t('changeCount', tun.filter(changed).length)
-                    : tun.some((f) => f.status !== 'na')
-                      ? t('unchanged')
-                      : t('na')
-                }
-                expanded={tun.some(changed) && !affected.length}
-              >
-                <Fields fields={tun} />
-                {canStrengthen &&
-                  tun.some((f) =>
-                    f.reasons.some((r) =>
-                      ['strictRoute', 'autoRedirect', 'native'].includes(r),
-                    ),
-                  ) && (
-                    <FormControlLabel
-                      label={t('strengthen')}
-                      control={
-                        <Checkbox
-                          checked={options.strengthenTun}
-                          onChange={(_, checked) =>
-                            check({ ...options, strengthenTun: checked })
-                          }
-                        />
-                      }
-                    />
+                  {targets.length > 0 && (
+                    <Typography sx={{ display: 'block' }} variant="caption">
+                      {t('manual')}{' '}
+                      {probes.some((s) => s !== 'ok') && t('routing')}
+                    </Typography>
                   )}
-                <Button
-                  size="small"
-                  onClick={() => {
-                    close()
-                    openTun()
-                  }}
-                >
-                  {t('edit')}
-                </Button>
-              </Section>
-              {details}
-              <Typography variant="caption" color="text.secondary">
-                {t('scope')}
-              </Typography>
+                </Box>
+              )}
+              {decisions.size > 0 && (
+                <Typography variant="caption">{t('reset')}</Typography>
+              )}
             </Box>
           )}
         </DialogContent>
@@ -709,20 +754,12 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                   ? t(summary.blocked)
                   : !hasChanges && t('none'))}
           </Typography>
-          {affected.length > 1 && !!summary.required.length && (
-            <Button
-              disabled={!!busy}
-              onClick={() => nextRef.current?.querySelector('input')?.focus()}
-            >
-              {t('next')}
-            </Button>
-          )}
           <Button disabled={busy === 'applying'} onClick={close}>
-            {t('cancel')}
+            {t(result ? 'done' : 'cancel')}
           </Button>
-          <Button disabled={!!busy} onClick={() => check(options)}>
-            {t('again')}
-          </Button>
+          {!preview && !busy && (
+            <Button onClick={() => check(options)}>{t('again')}</Button>
+          )}
           {preview && (
             <Button
               variant="contained"

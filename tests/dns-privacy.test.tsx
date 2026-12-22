@@ -16,7 +16,11 @@ vi.mock('@/components/setting/mods/dns-viewer', () => ({
   DnsViewer: () => null,
 }))
 
-test('review shared DNS changes and explicitly opt a custom profile out before applying', async () => {
+test.each([
+  { mode: 'keep', advanced: false },
+  { mode: 'opt out', advanced: true },
+])('$mode for a custom profile when optimizing DNS', async ({ advanced }) => {
+  vi.mocked(invoke).mockReset()
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
   await i18n
     .use(initReactI18next)
@@ -48,6 +52,7 @@ test('review shared DNS changes and explicitly opt a custom profile out before a
         current: true,
         enabled: true,
         special: true,
+        pinned: true,
         pending: false,
         original: {},
         before: {},
@@ -55,10 +60,27 @@ test('review shared DNS changes and explicitly opt a custom profile out before a
       },
     ],
   }
+  if (!advanced)
+    preview.plan.fields.push(
+      {
+        path: 'tun.enable',
+        before: true,
+        after: true,
+        status: 'safe',
+        reasons: [],
+      },
+      {
+        path: 'tun.strict-route',
+        before: false,
+        after: false,
+        status: 'notice',
+        reasons: ['strictRoute'],
+      },
+    )
   vi.mocked(invoke)
     .mockResolvedValueOnce(preview)
     .mockResolvedValueOnce({
-      saved: ['a'],
+      saved: advanced ? ['a'] : [],
       verified: false,
       runtime: null,
       listener_unverified: false,
@@ -71,34 +93,43 @@ test('review shared DNS changes and explicitly opt a custom profile out before a
     await act(async () => root.render(<DnsPrivacy openTun={() => {}} />))
     await act(async () => button('检查').click())
     const dialog = document.querySelector('[role="dialog"]')!
-    await act(async () => button('共享 DNS').click())
-    expect(dialog.textContent).toContain('当前配置 · 发现风险 · 明文解析')
-    expect(dialog.textContent).toContain('待确认 1 个订阅')
-    expect(dialog.textContent).toContain('Office')
-    expect(dialog.textContent).toContain('主 DNS 服务器将改为 Google (DoH)')
-    expect(dialog.textContent).toContain(
-      '当前已使用共享 DNS，继续使用将切换到新配置',
-    )
-    expect(dialog.textContent).toContain(
-      '应用后，0 个订阅将使用共享 DNS，待确认的另计',
-    )
-    expect(button('一键应用').disabled).toBe(true)
-    await act(async () =>
-      dialog
-        .querySelector<HTMLInputElement>('input[type="radio"][value="false"]')!
-        .click(),
-    )
-    expect(button('一键应用').disabled).toBe(false)
-    await act(async () => button('一键应用').click())
+    expect(dialog.textContent).toContain('DNS 加密')
+    expect(dialog.textContent).toContain('共享配置')
+    expect(dialog.textContent).toContain('发现风险')
+    expect(dialog.textContent?.includes('DNS 接管')).toBe(!advanced)
+    expect(dialog.textContent).not.toContain('严格路由')
+    expect(dialog.textContent).toContain('自动')
+    expect(dialog.textContent).not.toContain('Office')
+    expect(button('一键优化').disabled).toBe(false)
+    if (advanced) {
+      await act(async () => button('高级设置').click())
+      await act(async () => button('订阅管理').click())
+      expect(dialog.textContent).toContain('Office')
+      expect(dialog.textContent).toContain('已固定')
+      await act(async () =>
+        dialog
+          .querySelector<HTMLInputElement>(
+            'input[type="radio"][value="false"]',
+          )!
+          .click(),
+      )
+      expect(button('一键优化').disabled).toBe(false)
+    }
+    await act(async () => button('一键优化').click())
     expect(invoke).toHaveBeenCalledTimes(2)
     expect(invoke).toHaveBeenLastCalledWith(
       'apply_dns_privacy',
       expect.objectContaining({
         token: 'T',
-        choices: [{ uid: 'a', enabled: false }],
+        options: {
+          presets: [],
+          strengthenTun: false,
+          restoreCertificate: false,
+        },
+        choices: advanced ? [{ uid: 'a', enabled: false }] : [],
       }),
     )
-    expect(dialog.textContent).toContain('已保存 1 个订阅')
+    expect(dialog.textContent).toContain('已保存 · 未确认加载')
   } finally {
     await act(async () => root.unmount())
     host.remove()

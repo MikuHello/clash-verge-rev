@@ -53,6 +53,7 @@ export interface Profile {
   name: string
   current: boolean
   enabled: boolean
+  pinned: boolean
   special: boolean
   pending: boolean
   before: Record<string, unknown>
@@ -65,43 +66,23 @@ export function summarize(
   sharedChanged: boolean,
   decisions: Map<string, boolean>,
 ) {
-  const affected: Profile[] = []
-  const remaining: Profile[] = []
-  const ordinary: Profile[] = []
-  const pending: Profile[] = []
   const choices: { uid: string; enabled: boolean }[] = []
   let enabled = 0
   let changed = false
   for (const p of profiles) {
-    if (p.pending) {
-      pending.push(p)
-      continue
-    }
-    if (!p.special) ordinary.push(p)
-    else if (sharedChanged && p.enabled) affected.push(p)
-    else remaining.push(p)
+    if (p.pending) continue
     const next = p.special ? (decisions.get(p.uid) ?? p.enabled) : true
     if (p.special && decisions.has(p.uid))
       choices.push({ uid: p.uid, enabled: next })
     if (next) enabled++
-    if (next !== p.enabled) changed = true
+    if (next !== p.enabled || (p.pinned && decisions.get(p.uid))) changed = true
   }
-  const required = affected.filter((p) => !decisions.has(p.uid))
-  const blockedByPending = pending.some(
-    (p) => p.current || (sharedChanged && p.enabled),
+  const blocked = profiles.some(
+    (p) => p.pending && (p.current || (sharedChanged && p.enabled)),
   )
   return {
-    affected,
-    remaining,
-    ordinary,
-    pending,
-    required,
-    blocked: blockedByPending
-      ? ('pending' as const)
-      : required.length
-        ? ('confirmation' as const)
-        : null,
-    enabled: enabled - required.length,
+    blocked: blocked ? ('pending' as const) : null,
+    enabled,
     changed,
     choices,
   }
@@ -129,8 +110,16 @@ export function runtimeStatus(
   verified: boolean,
   fields: Pick<Field, 'status'>[],
 ): Field['status'] {
+  const status = configurationStatus(fields)
+  return !verified && status !== 'risk' ? 'unknown' : status
+}
+
+export function configurationStatus(
+  fields: Pick<Field, 'status'>[],
+): Field['status'] {
   if (fields.some((f) => f.status === 'risk')) return 'risk'
-  if (!verified || !fields.length || fields.some((f) => f.status === 'unknown'))
+  if (!fields.length || fields.some((f) => f.status === 'unknown'))
     return 'unknown'
+  if (fields.some((f) => f.status === 'notice')) return 'notice'
   return fields.some((f) => f.status === 'safe') ? 'safe' : 'na'
 }
