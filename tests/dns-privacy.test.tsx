@@ -137,10 +137,17 @@ test.each([
     expect(button('一键优化').disabled).toBe(false)
     expect(invoke).toHaveBeenCalledTimes(1)
     expect(button('测试连通性').disabled).toBe(advanced)
+    expect(dialog.querySelector('[aria-label*="example.com"]')).toBeNull()
+    expect(dialog.querySelector('[aria-label="不支持测试"]')).toBeNull()
     if (!advanced) {
       await act(async () => button('测试连通性').click())
       expect(dialog.textContent).toContain('腾讯 · 不支持测试')
       expect(dialog.textContent).toContain('Google · 超时')
+      await act(async () => button('高级设置').click())
+      await act(async () => button('对比配置').click())
+      expect(
+        dialog.querySelector('[aria-label="当前风险 · 明文解析"]'),
+      ).toBeTruthy()
     }
     if (advanced) {
       await act(async () => button('高级设置').click())
@@ -150,10 +157,16 @@ test.each([
       const picker = dialog.querySelector<HTMLElement>(
         '[role="combobox"][aria-label*="Office"]',
       )!
-      expect(picker.textContent).toContain('保留')
+      expect(picker.textContent).toContain('保持现状')
       await act(async () => {
         picker.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
       })
+      expect(
+        Array.from(
+          document.querySelectorAll('[role="option"]'),
+          (option) => option.textContent,
+        ),
+      ).toEqual(['保持现状', '使用优化设置', '使用订阅 DNS'])
       await act(async () =>
         document
           .querySelector<HTMLElement>('[role="option"][data-value="false"]')!
@@ -167,17 +180,21 @@ test.each([
       expect(dialog.querySelector('table')?.textContent).toContain(
         '内置 DNS开启关闭',
       )
+      expect(dialog.textContent).toContain('技术详情')
+      expect(dialog.querySelector('table')?.textContent).toContain('当前更改后')
+      expect(dialog.textContent).toContain('订阅提供的设置')
       await act(async () => button('对比配置').click())
       expect(
         Array.from(dialog.querySelectorAll('table')).find((table) =>
           table.textContent.includes('主 DNS'),
         )?.textContent,
-      ).toContain('当前优化后')
+      ).toContain('当前更改后')
       expect(
         Array.from(dialog.querySelectorAll('table')).find((table) =>
           table.textContent.includes('主 DNS'),
         )?.textContent,
       ).toContain('阿里云 (DoH)Google (DoH)')
+      expect(dialog.querySelector('[aria-label="配置达标"]')).toBeNull()
       expect(button('一键优化').disabled).toBe(false)
     }
     await act(async () => button('一键优化').click())
@@ -198,10 +215,12 @@ test.each([
       advanced ? '已保存 · 更新 1 个订阅' : '设置已保存',
     )
     expect(dialog.textContent).toContain(
-      advanced ? '当前订阅已加载' : '当前订阅未确认加载',
+      advanced ? '当前订阅已加载' : '尚未确认当前订阅是否已加载',
     )
     if (advanced) expect(dialog.textContent).toContain('接管不完整')
-    expect(dialog.textContent?.includes('当前订阅保留原 DNS')).toBe(!advanced)
+    expect(dialog.textContent?.includes('当前订阅的 DNS 未更改')).toBe(
+      !advanced,
+    )
   } finally {
     await act(async () => root.unmount())
     host.remove()

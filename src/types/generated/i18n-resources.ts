@@ -810,10 +810,10 @@ export interface TranslationResources {
         checking: string
         cloudflare: string
         compare: string
-        config: string
         confirmation: string
         current: string
         currentKept: string
+        currentRisk: string
         custom: string
         directServers: string
         disable: string
@@ -843,7 +843,6 @@ export interface TranslationResources {
         listenConflict: string
         listenUnverified: string
         loaded: string
-        manual: string
         mode: string
         na: string
         native: string
@@ -899,6 +898,7 @@ export interface TranslationResources {
         unset: string
         unsupported: string
         unverified: string
+        value: string
         warning: string
         warningHint: string
       }

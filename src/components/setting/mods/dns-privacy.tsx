@@ -261,15 +261,19 @@ function Fields({
       <thead>
         <tr>
           <th>{t('field')}</th>
-          <th>{t('before')}</th>
+          <th>{t(compare ? 'before' : 'value')}</th>
           {compare && <th>{t('after')}</th>}
         </tr>
       </thead>
       <tbody>
         {rows.map((f) => {
           const hint = [
-            ...(compare && f.status === 'risk' ? [t('before')] : []),
-            ...(f.status ? [t(f.status)] : []),
+            ...(f.status === 'risk'
+              ? [t(compare ? 'currentRisk' : 'risk')]
+              : !f.reasons?.length &&
+                  (f.status === 'unknown' || f.status === 'notice')
+                ? [t(f.status)]
+                : []),
             ...(f.reasons ?? []).map((r) => reasons[r] ?? t('unknown')),
           ].join(' · ')
           const format = (value: unknown) =>
@@ -387,11 +391,6 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const state = result ?? preview
   const fields = state?.runtime?.fields ?? planned
   const tunFields = fields.filter((f) => f.path.startsWith('tun.'))
-  const source = !state?.runtime
-    ? t('sharedConfig')
-    : state.verified
-      ? t('runtime')
-      : t('config')
   const runtime = runtimeStatus(!!state?.verified, fields)
   const details = state?.runtime && fields.length > 0 && (
     <Disclosure
@@ -494,6 +493,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
               value={String(choice ?? 'keep')}
               sx={{
                 minWidth: 110,
+                flexShrink: 0,
                 fontSize: 14,
                 '& .MuiSelect-select': { py: 0.75 },
               }}
@@ -613,7 +613,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
               t('scope'),
               state &&
                 !state.verified &&
-                (state.runtime ? t('candidate') : source),
+                t(state.runtime ? 'candidate' : 'sharedConfig'),
             ]
               .filter(Boolean)
               .join(' · ')}
@@ -898,14 +898,9 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                   : !hasChanges && t('none'))}
           </Typography>
           {preview && (
-            <Box sx={{ display: 'flex', alignItems: 'center' }}>
-              <Button disabled={!!busy || !targets.length} onClick={test}>
-                {t('test')}
-              </Button>
-              <TooltipIcon
-                title={targets.length ? t('manual') : t('unsupported')}
-              />
-            </Box>
+            <Button disabled={!!busy || !targets.length} onClick={test}>
+              {t('test')}
+            </Button>
           )}
           <Button disabled={busy === 'applying'} onClick={close}>
             {t(result ? 'done' : 'cancel')}
