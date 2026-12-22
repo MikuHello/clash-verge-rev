@@ -1,4 +1,4 @@
-//! Pure analysis of local DNS and TUN mappings. No system or network inspection.
+//! Static DNS and TUN analysis plus a separate, apply-only listener preflight.
 use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 use std::net::{IpAddr, SocketAddr};
@@ -178,7 +178,12 @@ fn upstream(dns: &Mapping, key: &str, options: &Options) -> Field {
         }
         adjusted.push(updated);
     }
-    if field.reasons.contains(&"certificate") && !options.restore_certificate {
+    let unconfirmed_cert = field.reasons.contains(&"certificate") && !options.restore_certificate;
+    let protected = preserve || kept.iter().any(|item| item.as_str().is_some_and(|s| s.contains('#')));
+    if key == "nameserver" && (protected || unconfirmed_cert) && (!options.presets.is_empty() || !has_encrypted) {
+        field.flag("notice", "presetSkipped");
+    }
+    if unconfirmed_cert {
         return field;
     }
     if matches!(value, Value::Sequence(_)) {
@@ -192,17 +197,17 @@ fn upstream(dns: &Mapping, key: &str, options: &Options) -> Field {
     }
     match key {
         "nameserver" => {
-            if kept.is_empty()
-                || (!options.presets.is_empty()
-                    && !preserve
-                    && !kept.iter().any(|item| item.as_str().is_some_and(|s| s.contains('#'))))
-            {
+            let replace_public = !has_encrypted && kept.len() < adjusted.len();
+            if replace_public || kept.is_empty() || (!options.presets.is_empty() && !protected) {
                 let presets = if options.presets.is_empty() {
                     &[Preset::Alibaba, Preset::Tencent][..]
                 } else {
                     &options.presets
                 };
-                kept = presets.iter().map(|p| Value::from(p.url())).collect();
+                if !replace_public {
+                    kept.clear();
+                }
+                kept.extend(presets.iter().map(|p| Value::from(p.url())));
             }
         }
         "default-nameserver" if !has_encrypted => {
@@ -383,31 +388,51 @@ pub fn optimize(shared: &Mapping, tun: &Mapping, options: &Options) -> Plan {
     plan
 }
 
-/// Bind only, without listening or sending traffic. Only address-in-use
-/// proves a collision because the core may run with different privileges.
-pub fn listener_conflict(current: Option<&Mapping>, next: &Mapping) -> bool {
-    fn listener(config: &Mapping) -> Option<SocketAddr> {
+#[derive(Debug, PartialEq, Eq)]
+pub enum ListenerCheck {
+    Inactive,
+    Unverified,
+    Available,
+    Conflict,
+}
+
+/// Bind only, without listening or sending traffic. Other errors may be
+/// privilege differences between this process and the core.
+pub fn check_listener(current: Option<&Mapping>, next: &Mapping) -> ListenerCheck {
+    fn listener(config: &Mapping) -> Option<&str> {
         let dns = config.get("dns")?.as_mapping()?;
         if dns.get("enable")?.as_bool() != Some(true) {
             return None;
         }
-        let raw = dns.get("listen")?.as_str()?;
+        dns.get("listen")?.as_str().filter(|raw| !raw.is_empty())
+    }
+    fn address(raw: &str) -> Option<SocketAddr> {
         if let Some(port) = raw.strip_prefix(':') {
             return Some(SocketAddr::from(([0, 0, 0, 0], port.parse().ok()?)));
         }
         raw.parse().ok()
     }
-    let Some(addr) = listener(next) else {
-        return false;
+    let Some(raw) = listener(next) else {
+        return ListenerCheck::Inactive;
     };
-    if current.and_then(listener) == Some(addr) {
-        return false;
+    let Some(addr) = address(raw) else {
+        return ListenerCheck::Unverified;
+    };
+    if current.and_then(listener).and_then(address) == Some(addr) {
+        return ListenerCheck::Unverified;
     }
-    [socket2::Type::DGRAM, socket2::Type::STREAM].into_iter().any(|kind| {
-        socket2::Socket::new(socket2::Domain::for_address(addr), kind, None)
+    let mut status = ListenerCheck::Available;
+    for kind in [socket2::Type::DGRAM, socket2::Type::STREAM] {
+        if let Err(err) = socket2::Socket::new(socket2::Domain::for_address(addr), kind, None)
             .and_then(|sock| sock.bind(&addr.into()))
-            .is_err_and(|err| err.kind() == std::io::ErrorKind::AddrInUse)
-    })
+        {
+            if err.kind() == std::io::ErrorKind::AddrInUse {
+                return ListenerCheck::Conflict;
+            }
+            status = ListenerCheck::Unverified;
+        }
+    }
+    status
 }
 
 #[cfg(test)]
@@ -434,10 +459,45 @@ mod tests {
     fn listener_preflight_rejects_new_collision_but_allows_existing_core() -> std::io::Result<()> {
         let occupied = std::net::UdpSocket::bind("127.0.0.1:0")?;
         let active = parse(&format!("dns: {{enable: true, listen: '{}'}}", occupied.local_addr()?));
-        assert!(listener_conflict(None, &active));
-        assert!(!listener_conflict(Some(&active), &active));
+        assert_eq!(check_listener(None, &active), ListenerCheck::Conflict);
+        assert_eq!(check_listener(Some(&active), &active), ListenerCheck::Unverified);
+        let host = parse("dns: {enable: true, listen: 'localhost:53'}");
+        assert_eq!(check_listener(None, &host), ListenerCheck::Unverified);
         Ok(())
     }
+    #[test]
+    fn public_plaintext_is_replaced_even_with_unresolved_resolvers() {
+        let mixed = parse("dns: {nameserver: [8.8.8.8, system]}");
+        let plan = optimize(&mixed, &Mapping::new(), &Options::default());
+        assert_eq!(
+            plan.shared["dns"]["nameserver"],
+            parse("v: [system, 'https://dns.alidns.com/dns-query', 'https://doh.pub/dns-query']")["v"]
+        );
+        let options = Options {
+            presets: vec![Preset::Google],
+            ..Default::default()
+        };
+        let plan = optimize(&mixed, &Mapping::new(), &options);
+        assert_eq!(
+            plan.shared["dns"]["nameserver"],
+            parse("v: [system, 'https://dns.google/dns-query']")["v"]
+        );
+    }
+    #[test]
+    fn manual_presets_cannot_silently_override_explicit_routes() {
+        let shared = parse("dns: {nameserver: ['8.8.8.8#Proxy']}");
+        let plan = optimize(
+            &shared,
+            &Mapping::new(),
+            &Options {
+                presets: vec![Preset::Google],
+                ..Default::default()
+            },
+        );
+        assert_eq!(plan.shared["dns"]["nameserver"], shared["dns"]["nameserver"]);
+        assert!(plan.fields.iter().any(|field| field.reasons.contains(&"presetSkipped")));
+    }
+
     #[test]
     fn smart_removes_public_plaintext_from_mixed_direct_and_proxy_lists() {
         for key in ["direct-nameserver", "proxy-server-nameserver"] {

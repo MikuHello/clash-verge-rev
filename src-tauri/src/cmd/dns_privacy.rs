@@ -10,7 +10,7 @@ use crate::{
     },
     constants::files,
     core::{CoreManager, handle::Handle},
-    dns_privacy::{Options, Plan, optimize},
+    dns_privacy::{ListenerCheck, Options, Plan, optimize},
     utils::{dirs, help, yaml_emitter},
 };
 use anyhow::{Context as _, Result, ensure};
@@ -57,6 +57,7 @@ pub struct Choice {
 
 #[derive(Serialize)]
 pub struct Report {
+    listener_unverified: bool,
     saved: Vec<String>,
     runtime: Option<Plan>,
     verified: bool,
@@ -369,7 +370,7 @@ pub async fn apply_dns_privacy(options: Options, token: String, choices: Vec<Cho
         .map_err(|_| "failed")?;
     let clash = Config::clash().await;
     let transaction = DraftTransaction::begin(vec![&clash]).map_err(|_| "busy")?;
-    let mut conflict = false;
+    let mut listener = ListenerCheck::Inactive;
     batch
         .store
         .save_batch(&batch.original, &next)
@@ -400,11 +401,11 @@ pub async fn apply_dns_privacy(options: Options, token: String, choices: Vec<Cho
         }
         guard
             .reload(|current, next| {
-                conflict = crate::dns_privacy::listener_conflict(
+                listener = crate::dns_privacy::check_listener(
                     current.config.as_ref(),
                     next.config.as_ref().context("missing runtime")?,
                 );
-                ensure!(!conflict);
+                ensure!(listener != ListenerCheck::Conflict);
                 Ok(())
             })
             .await?;
@@ -424,7 +425,7 @@ pub async fn apply_dns_privacy(options: Options, token: String, choices: Vec<Cho
         {
             *confirmed = None;
         }
-        if conflict && restored {
+        if listener == ListenerCheck::Conflict && restored {
             return Err("listenConflict");
         }
         return Err(if restored { "restored" } else { "restoreFailed" });
@@ -437,6 +438,7 @@ pub async fn apply_dns_privacy(options: Options, token: String, choices: Vec<Cho
     }
     Handle::refresh_clash();
     Ok(Report {
+        listener_unverified: listener == ListenerCheck::Unverified,
         saved,
         verified,
         runtime,

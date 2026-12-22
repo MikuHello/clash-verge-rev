@@ -18,6 +18,8 @@
     "none": "No changes to apply",
     "current": "Current profile",
     "candidate": "Candidate configuration (core load unconfirmed)",
+    "presetSkipped": "Some resolvers could not be replaced with presets because they have custom settings or unknown routes. Check DNS overrides.",
+    "listenUnverified": "The listener is unchanged or could not be checked. Port availability was not independently verified.",
     "listenConflict": "DNS address in use. Configuration was not loaded. Check the listening port.",
     "runtime": "Current core settings",
     "scope": "Only queries handled by Mihomo are covered. System or app lookups may bypass the proxy. Enable encrypted DNS in system network settings.",

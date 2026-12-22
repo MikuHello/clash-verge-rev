@@ -120,6 +120,7 @@ function Fields({
     certificate: t('skip'),
     ecs: t('ecs'),
     route: t('route'),
+    presetSkipped: t('presetSkipped'),
     listen: t('listen'),
     filter: t('filter'),
     policy: t('policy'),
@@ -353,6 +354,11 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
             <Typography role="status">
               {t('saved')} · {result.saved.length} ·{' '}
               {result.verified ? t('loaded') : t('unknown')}
+            </Typography>
+          )}
+          {result?.listener_unverified && (
+            <Typography role="status" variant="body2">
+              {t('listenUnverified')}
             </Typography>
           )}
           {result && details}

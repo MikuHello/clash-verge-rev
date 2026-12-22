@@ -38,14 +38,16 @@ export const applyPrivacy = (
   token: string,
   choices: ReturnType<typeof summarize>['choices'],
 ) =>
-  invoke<{ saved: string[]; verified: boolean; runtime: Plan | null }>(
-    'apply_dns_privacy',
-    {
-      options,
-      token,
-      choices,
-    },
-  )
+  invoke<{
+    saved: string[]
+    verified: boolean
+    runtime: Plan | null
+    listener_unverified: boolean
+  }>('apply_dns_privacy', {
+    options,
+    token,
+    choices,
+  })
 export interface Profile {
   uid: string
   name: string

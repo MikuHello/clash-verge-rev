@@ -823,6 +823,7 @@ export interface TranslationResources {
         invalid: string
         listen: string
         listenConflict: string
+        listenUnverified: string
         loaded: string
         manual: string
         na: string
@@ -838,6 +839,7 @@ export interface TranslationResources {
         pending: string
         plaintext: string
         policy: string
+        presetSkipped: string
         profiles: string
         proxyLoop: string
         replace: string
