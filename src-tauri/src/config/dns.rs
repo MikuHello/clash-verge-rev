@@ -1,8 +1,9 @@
 use crate::utils::help;
 use anyhow::{Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use clash_verge_dns_policy::{DnsOverrideState, ProfileDnsSettings, dns_override_source};
 use ring::digest;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_yaml_ng::{Mapping, Value};
 use std::{
     collections::BTreeMap,
@@ -11,12 +12,6 @@ use std::{
 use tokio::sync::Mutex;
 
 static DNS_WRITE: Mutex<()> = Mutex::const_new(());
-
-#[derive(Default, Deserialize, Serialize)]
-struct Setting {
-    enabled: bool,
-    confirmation: Option<String>,
-}
 
 #[derive(Serialize)]
 pub struct DnsOverride {
@@ -48,7 +43,7 @@ pub(crate) struct DnsOverrides {
     legacy_enabled: bool,
 }
 
-fn protected_source(uid: &str, config: &Mapping) -> Result<Option<String>> {
+fn legacy_source(uid: &str, config: &Mapping) -> Result<Option<String>> {
     let Some(dns) = config.get("dns").and_then(Value::as_mapping) else {
         return Ok(None);
     };
@@ -78,6 +73,78 @@ fn protected_source(uid: &str, config: &Mapping) -> Result<Option<String>> {
     Ok(Some(STANDARD.encode(hash.as_ref())))
 }
 
+#[derive(Clone, Default, PartialEq, Serialize)]
+pub(crate) struct DnsBatch {
+    legacy_enabled: bool,
+    settings: BTreeMap<String, ProfileDnsSettings>,
+}
+
+impl DnsBatch {
+    pub fn may_be_enabled(&self, uid: &str) -> bool {
+        self.settings
+            .get(uid)
+            .map_or(self.legacy_enabled, |entry| entry.enabled)
+    }
+
+    pub fn special(profile: &Mapping) -> Result<bool> {
+        Ok(dns_override_source("", profile)?.is_some())
+    }
+
+    fn evaluate(&self, uid: &str, profile: &Mapping) -> Result<(DnsOverride, Option<ProfileDnsSettings>)> {
+        let source = dns_override_source(uid, profile)?;
+        let mut requested = self.settings.get(uid).cloned().unwrap_or(ProfileDnsSettings {
+            enabled: self.legacy_enabled,
+            confirmation: None,
+        });
+        // A pre-migration confirmation is only valid for this UID and this exact policy.
+        if source.is_some()
+            && requested.enabled
+            && requested.confirmation.as_ref().is_some_and(|saved| saved.len() == 44)
+            && requested.confirmation == legacy_source(uid, profile)?
+        {
+            requested.confirmation.clone_from(&source);
+        }
+        let state = DnsOverrideState::new(uid, source, requested.clone());
+        let change = state.reconcile(&requested, self.settings.contains_key(uid));
+        Ok((
+            DnsOverride {
+                uid: uid.to_owned(),
+                enabled: state.enabled(),
+                invalidated: state.auto_disabled(),
+                source: state.into_source(),
+            },
+            change,
+        ))
+    }
+
+    pub fn enabled(&self, uid: &str, profile: &Mapping) -> Result<bool> {
+        Ok(self.evaluate(uid, profile)?.0.enabled)
+    }
+
+    // The batch caller must collect consent for each special profile before staging it.
+    pub fn set_enabled(&mut self, uid: &str, profile: &Mapping, enabled: bool) -> Result<()> {
+        let source = dns_override_source(uid, profile)?;
+        self.request(uid, enabled, source.clone(), source)
+    }
+
+    fn request(
+        &mut self,
+        uid: &str,
+        enabled: bool,
+        source: Option<String>,
+        confirmation: Option<String>,
+    ) -> Result<()> {
+        ensure!(
+            !enabled || source == confirmation,
+            "Confirm the current profile DNS policy first"
+        );
+        let setting = ProfileDnsSettings::request(enabled, source, confirmation)
+            .map_err(|_| anyhow::anyhow!("Confirm the current profile DNS policy first"))?;
+        self.settings.insert(uid.to_owned(), setting);
+        Ok(())
+    }
+}
+
 impl DnsOverrides {
     pub fn new(home: &Path, legacy_enabled: bool) -> Self {
         Self {
@@ -86,62 +153,104 @@ impl DnsOverrides {
         }
     }
 
-    async fn load(&self) -> Result<BTreeMap<String, Setting>> {
-        if !tokio::fs::try_exists(&self.path).await? {
-            return Ok(BTreeMap::new());
-        }
-        help::read_yaml(&self.path).await
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
-    pub async fn resolve(&self, uid: &str, config: &Mapping) -> Result<DnsOverride> {
-        let source = protected_source(uid, config)?;
-        let _guard = DNS_WRITE.lock().await;
-        let mut data = self.load().await?;
-        let first_use = !data.contains_key(uid);
-        let setting = data.entry(uid.to_owned()).or_insert(Setting {
-            enabled: self.legacy_enabled,
-            confirmation: None,
-        });
-        let invalidated = setting.enabled && source.is_some() && setting.confirmation != source;
-        let clear = setting.confirmation.is_some() && setting.confirmation != source;
-        if invalidated || clear {
-            setting.enabled &= !invalidated;
-            setting.confirmation = None;
-        }
-        let enabled = setting.enabled;
-        if first_use || invalidated || clear {
-            help::save_yaml(&self.path, &data, None).await?;
-        }
-        Ok(DnsOverride {
-            uid: uid.to_owned(),
-            enabled,
-            source,
-            invalidated,
+    pub async fn load(&self) -> Result<DnsBatch> {
+        let settings = if tokio::fs::try_exists(&self.path).await? {
+            help::read_yaml(&self.path).await?
+        } else {
+            BTreeMap::new()
+        };
+        Ok(DnsBatch {
+            legacy_enabled: self.legacy_enabled,
+            settings,
         })
     }
 
-    pub async fn set(&self, uid: &str, config: &Mapping, enabled: bool, confirmation: Option<&str>) -> Result<()> {
-        let source = protected_source(uid, config)?;
-        ensure!(
-            !enabled || confirmation == source.as_deref(),
-            "Confirm the current profile DNS policy first"
-        );
+    pub async fn save_batch(&self, original: &DnsBatch, updated: &DnsBatch) -> Result<()> {
+        let _guard = DNS_WRITE.lock().await;
+        ensure!(&self.load().await? == original, "DNS settings changed");
+        if original != updated {
+            help::save_yaml(&self.path, &updated.settings, None).await?;
+        }
+        Ok(())
+    }
+
+    pub async fn resolve(&self, uid: &str, config: &Mapping) -> Result<DnsOverride> {
         let _guard = DNS_WRITE.lock().await;
         let mut data = self.load().await?;
-        data.insert(
-            uid.to_owned(),
-            Setting {
-                enabled,
-                confirmation: source.filter(|_| enabled),
-            },
-        );
-        help::save_yaml(&self.path, &data, None).await
+        let (state, change) = data.evaluate(uid, config)?;
+        if let Some(setting) = change {
+            data.settings.insert(uid.to_owned(), setting);
+            help::save_yaml(&self.path, &data.settings, None).await?;
+        }
+        Ok(state)
+    }
+
+    pub async fn set(&self, uid: &str, config: &Mapping, enabled: bool, confirmation: Option<&str>) -> Result<()> {
+        let _guard = DNS_WRITE.lock().await;
+        let mut data = self.load().await?;
+        data.request(
+            uid,
+            enabled,
+            dns_override_source(uid, config)?,
+            confirmation.map(str::to_owned),
+        )?;
+        help::save_yaml(&self.path, &data.settings, None).await
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn legacy_confirmation_is_read_only_until_explicitly_saved() -> Result<()> {
+        let home = std::env::temp_dir().join(nanoid::nanoid!());
+        tokio::fs::create_dir(&home).await?;
+        let home = scopeguard::guard(home, |path| {
+            let _ = std::fs::remove_dir_all(path);
+        });
+        let store = DnsOverrides::new(&home, false);
+        let legacy = "A: {enabled: true, confirmation: B3nh3xe+HLaRdNl+aUejzpf/km+4ezND+XeEkTG+cjo=}";
+        tokio::fs::write(store.path(), legacy).await?;
+        let profile = serde_yaml_ng::from_str("dns: {proxy-server-nameserver: [1.1.1.1]}")?;
+        let changed = serde_yaml_ng::from_str("dns: {proxy-server-nameserver: [9.9.9.9]}")?;
+        let original = store.load().await?;
+        assert!(original.enabled("A", &profile)?);
+        assert!(!original.enabled("A", &changed)?);
+        assert!(!original.enabled("B", &profile)?);
+        assert!(store.resolve("A", &profile).await?.enabled);
+        assert_eq!(tokio::fs::read_to_string(store.path()).await?, legacy);
+        let mut approved = original.clone();
+        approved.set_enabled("A", &profile, true)?;
+        store.save_batch(&original, &approved).await?;
+        assert_ne!(tokio::fs::read_to_string(store.path()).await?, legacy);
+        assert!(store.resolve("A", &profile).await?.enabled);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn preview_leaves_first_use_unwritten_and_cannot_replace_a_later_edit() -> Result<()> {
+        let home = std::env::temp_dir().join(nanoid::nanoid!());
+        tokio::fs::create_dir(&home).await?;
+        let home = scopeguard::guard(home, |path| {
+            let _ = std::fs::remove_dir_all(path);
+        });
+        let store = DnsOverrides::new(&home, true);
+        let original = store.load().await?;
+        let plain = Mapping::new();
+        assert!(original.enabled("A", &plain)?);
+        assert!(!store.path().exists());
+        let mut proposed = original.clone();
+        proposed.set_enabled("A", &plain, true)?;
+        store.set("B", &plain, false, None).await?;
+        assert!(store.save_batch(&original, &proposed).await.is_err());
+        assert!(!store.load().await?.may_be_enabled("B"));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn profile_dns_override_requires_confirmation_and_survives_reopening() -> Result<()> {
@@ -154,7 +263,10 @@ mod tests {
         let store = DnsOverrides::new(&home, false);
         let a = store.resolve("A", &config).await?;
         assert!(!a.enabled);
-        assert!(a.source.is_some());
+        assert_eq!(
+            a.source.as_deref(),
+            clash_verge_dns_policy::dns_override_source("A", &config)?.as_deref()
+        );
         assert!(store.set("A", &config, true, None).await.is_err());
         store.set("A", &config, true, a.source.as_deref()).await?;
 
