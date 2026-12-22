@@ -31,6 +31,7 @@ struct Profile {
     name: String,
     current: bool,
     enabled: bool,
+    pinned: bool,
     special: bool,
     pending: bool,
     original: Mapping,
@@ -68,6 +69,7 @@ struct Batch {
     original: DnsBatch,
     tun: Mapping,
     preview: Preview,
+    previous: Mapping,
     template: Mapping,
 }
 
@@ -162,7 +164,9 @@ async fn scan_profiles(
         } else {
             original.enabled(uid, &source)?
         };
-        let special = DnsBatch::special(&source)?
+        let pinned = original.snapshot(uid).filter(|_| enabled);
+        let special = pinned.is_some()
+            || DnsBatch::special(&source)?
             || source.get("hosts").and_then(Value::as_mapping).is_some_and(|hosts| {
                 !hosts.is_empty()
                     && shared
@@ -174,10 +178,11 @@ async fn scan_profiles(
             name: item.name.as_deref().unwrap_or(uid).to_owned(),
             current: profiles.current.as_deref() == Some(uid),
             enabled,
+            pinned: pinned.is_some(),
             special,
             pending,
             before: if enabled {
-                overlay(&source, shared)
+                overlay(&source, pinned.unwrap_or(shared))
             } else {
                 source.clone()
             },
@@ -295,6 +300,7 @@ async fn inspect(options: &Options) -> Result<Batch> {
             runtime,
             verified,
         },
+        previous: sections(&shared),
         template,
     })
 }
@@ -334,7 +340,12 @@ impl Batch {
                 next.set_enabled(&profile.uid, &profile.original, enabled)
                     .map_err(|_| "failed")?;
             }
-            if update.is_some() || self.preview.shared_changed && profile.enabled {
+            if profile.special && profile.enabled && choice.is_none() {
+                if self.preview.shared_changed && !profile.pinned {
+                    next.pin(&profile.uid, &profile.original, &self.previous)
+                        .map_err(|_| "failed")?;
+                }
+            } else if update.is_some() || self.preview.shared_changed && profile.enabled {
                 saved.push(profile.uid.clone());
             }
         }
@@ -519,6 +530,7 @@ items:
             store,
             original,
             tun: Mapping::new(),
+            previous: sections(&shared),
             template: shared,
             preview: Preview {
                 profiles: rows,
@@ -535,6 +547,64 @@ items:
         assert!(!next.may_be_enabled("two"));
         assert!(!next.may_be_enabled("three"));
         assert!(!batch.store.path().exists());
+        Ok(())
+    }
+    #[tokio::test]
+    async fn default_optimization_keeps_special_overrides_across_template_edits() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let home = root.path();
+        let store = DnsOverrides::new(home, false);
+        let profiles = serde_yaml_ng::from_str("items: [{uid: one, file: one.yaml, type: local}]")?;
+        let text = "dns: {nameserver-policy: {corp: [system]}}";
+        tokio::fs::write(home.join("one.yaml"), text).await?;
+        let source = serde_yaml_ng::from_str(text)?;
+        let mut original = store.load().await?;
+        original.set_enabled("one", &source, true)?;
+        store.save_batch(&store.load().await?, &original).await?;
+        let old = parse_template("nameserver: [system]\nhosts: {corp: 127.0.0.1}")?;
+        let plan = optimize(&old, &Mapping::new(), &Options::default());
+        let (profiles_before, token) =
+            scan_profiles(home, &profiles, &original, &old, &plan.shared, Sha256::new()).await?;
+        let batch = Batch {
+            store,
+            original,
+            tun: Mapping::new(),
+            previous: old.clone(),
+            template: plan.shared.clone(),
+            preview: Preview {
+                profiles: profiles_before,
+                token,
+                plan,
+                shared_changed: true,
+                runtime: None,
+                verified: false,
+            },
+        };
+        let (next, saved) = batch.stage(vec![]).map_err(anyhow::Error::msg)?;
+        assert!(saved.is_empty());
+        batch.store.save_batch(&batch.original, &next).await?;
+        let reopened = batch.store.load().await?;
+        let edited = parse_template("dns: {enable: true}\nhosts: {corp: 127.0.0.2}")?;
+        let (rows, _) = scan_profiles(home, &profiles, &reopened, &edited, &edited, Sha256::new()).await?;
+        assert_eq!(rows[0].before, old);
+        assert!(rows[0].enabled && rows[0].pinned && rows[0].special);
+        let mut repeated = batch;
+        repeated.original = reopened;
+        repeated.preview.profiles = rows;
+        repeated.previous = edited;
+        let (kept, _) = repeated.stage(vec![]).map_err(anyhow::Error::msg)?;
+        assert_eq!(kept.snapshot("one"), Some(&old));
+        for enabled in [true, false] {
+            let (chosen, _) = repeated
+                .stage(vec![Choice {
+                    uid: "one".into(),
+                    enabled,
+                }])
+                .map_err(anyhow::Error::msg)?;
+            assert!(chosen.snapshot("one").is_none());
+            assert_eq!(chosen.enabled("one", &source)?, enabled);
+        }
+        assert_eq!(tokio::fs::read_to_string(home.join("one.yaml")).await?, text);
         Ok(())
     }
 }

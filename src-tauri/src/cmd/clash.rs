@@ -167,15 +167,12 @@ pub async fn set_dns_override(uid: String, enabled: bool, confirmation: Option<S
         })?;
         serde_yaml_ng::from_str::<Mapping>(&yaml).stringify_err()?;
     }
-    store
+    let (before, after) = store
         .set(&uid, &config, enabled, confirmation.as_deref())
         .await
         .stringify_err()?;
     if let Err(error) = CoreManager::global().update_config_checked().await {
-        store
-            .set(&uid, &config, previous.enabled, previous.source.as_deref())
-            .await
-            .stringify_err()?;
+        store.save_batch(&after, &before).await.stringify_err()?;
         return Err(proxy_aware_error(&error));
     }
     handle::Handle::refresh_clash();
@@ -188,6 +185,7 @@ pub async fn apply_dns_config() -> CmdResult {
     let _guard = PROFILE_WRITE_LOCK.lock().await;
     if let Some((_, _, state)) = current_dns_override().await?
         && state.enabled
+        && state.pinned.is_none()
     {
         CoreManager::global()
             .update_config_checked()

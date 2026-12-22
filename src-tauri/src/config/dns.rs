@@ -3,7 +3,7 @@ use anyhow::{Result, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use clash_verge_dns_policy::{DnsOverrideState, ProfileDnsSettings, dns_override_source};
 use ring::digest;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_yaml_ng::{Mapping, Value};
 use std::{
     collections::BTreeMap,
@@ -20,6 +20,12 @@ pub struct DnsOverride {
     #[serde(skip)]
     pub invalidated: bool,
     pub source: Option<String>,
+    #[serde(serialize_with = "has_snapshot")]
+    pub pinned: Option<Mapping>,
+}
+
+fn has_snapshot<S: serde::Serializer>(value: &Option<Mapping>, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_bool(value.is_some())
 }
 
 // The initial runtime can be generated before the webview subscribes.
@@ -73,17 +79,25 @@ fn legacy_source(uid: &str, config: &Mapping) -> Result<Option<String>> {
     Ok(Some(STANDARD.encode(hash.as_ref())))
 }
 
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
+struct Entry {
+    #[serde(flatten)]
+    policy: ProfileDnsSettings,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pinned: Option<Mapping>,
+}
+
 #[derive(Clone, Default, PartialEq, Serialize)]
 pub(crate) struct DnsBatch {
     legacy_enabled: bool,
-    settings: BTreeMap<String, ProfileDnsSettings>,
+    settings: BTreeMap<String, Entry>,
 }
 
 impl DnsBatch {
     pub fn may_be_enabled(&self, uid: &str) -> bool {
         self.settings
             .get(uid)
-            .map_or(self.legacy_enabled, |entry| entry.enabled)
+            .map_or(self.legacy_enabled, |entry| entry.policy.enabled)
     }
 
     pub fn special(profile: &Mapping) -> Result<bool> {
@@ -92,10 +106,14 @@ impl DnsBatch {
 
     fn evaluate(&self, uid: &str, profile: &Mapping) -> Result<(DnsOverride, Option<ProfileDnsSettings>)> {
         let source = dns_override_source(uid, profile)?;
-        let mut requested = self.settings.get(uid).cloned().unwrap_or(ProfileDnsSettings {
-            enabled: self.legacy_enabled,
-            confirmation: None,
-        });
+        let mut requested = self
+            .settings
+            .get(uid)
+            .map(|entry| entry.policy.clone())
+            .unwrap_or(ProfileDnsSettings {
+                enabled: self.legacy_enabled,
+                confirmation: None,
+            });
         // A pre-migration confirmation is only valid for this UID and this exact policy.
         if source.is_some()
             && requested.enabled
@@ -111,6 +129,7 @@ impl DnsBatch {
                 uid: uid.to_owned(),
                 enabled: state.enabled(),
                 invalidated: state.auto_disabled(),
+                pinned: self.snapshot(uid).filter(|_| state.enabled()).cloned(),
                 source: state.into_source(),
             },
             change,
@@ -119,6 +138,19 @@ impl DnsBatch {
 
     pub fn enabled(&self, uid: &str, profile: &Mapping) -> Result<bool> {
         Ok(self.evaluate(uid, profile)?.0.enabled)
+    }
+
+    pub fn snapshot(&self, uid: &str) -> Option<&Mapping> {
+        self.settings.get(uid)?.pinned.as_ref()
+    }
+
+    pub fn pin(&mut self, uid: &str, profile: &Mapping, shared: &Mapping) -> Result<()> {
+        ensure!(self.enabled(uid, profile)?);
+        self.set_enabled(uid, profile, true)?;
+        if let Some(entry) = self.settings.get_mut(uid) {
+            entry.pinned = Some(shared.clone());
+        }
+        Ok(())
     }
 
     // The batch caller must collect consent for each special profile before staging it.
@@ -140,7 +172,13 @@ impl DnsBatch {
         );
         let setting = ProfileDnsSettings::request(enabled, source, confirmation)
             .map_err(|_| anyhow::anyhow!("Confirm the current profile DNS policy first"))?;
-        self.settings.insert(uid.to_owned(), setting);
+        self.settings.insert(
+            uid.to_owned(),
+            Entry {
+                policy: setting,
+                pinned: None,
+            },
+        );
         Ok(())
     }
 }
@@ -183,22 +221,35 @@ impl DnsOverrides {
         let mut data = self.load().await?;
         let (state, change) = data.evaluate(uid, config)?;
         if let Some(setting) = change {
-            data.settings.insert(uid.to_owned(), setting);
+            data.settings.insert(
+                uid.to_owned(),
+                Entry {
+                    policy: setting,
+                    pinned: state.pinned.clone(),
+                },
+            );
             help::save_yaml(&self.path, &data.settings, None).await?;
         }
         Ok(state)
     }
 
-    pub async fn set(&self, uid: &str, config: &Mapping, enabled: bool, confirmation: Option<&str>) -> Result<()> {
-        let _guard = DNS_WRITE.lock().await;
-        let mut data = self.load().await?;
+    pub async fn set(
+        &self,
+        uid: &str,
+        config: &Mapping,
+        enabled: bool,
+        confirmation: Option<&str>,
+    ) -> Result<(DnsBatch, DnsBatch)> {
+        let original = self.load().await?;
+        let mut data = original.clone();
         data.request(
             uid,
             enabled,
             dns_override_source(uid, config)?,
             confirmation.map(str::to_owned),
         )?;
-        help::save_yaml(&self.path, &data.settings, None).await
+        self.save_batch(&original, &data).await?;
+        Ok((original, data))
     }
 }
 
@@ -336,6 +387,31 @@ mod tests {
         let restored = DnsOverrides::new(&home, false);
         assert!(restored.resolve("A", &plain).await?.enabled);
         assert!(!restored.resolve("B", &plain).await?.enabled);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn dns_override_rolls_back_pins_and_discards_them_on_policy_changes() -> Result<()> {
+        let home = tempfile::tempdir()?;
+        let store = DnsOverrides::new(home.path(), false);
+        let profile = serde_yaml_ng::from_str("dns: {proxy-server-nameserver: [system]}")?;
+        let shared = serde_yaml_ng::from_str("dns: {enable: true}")?;
+        let empty = store.load().await?;
+        let mut batch = empty.clone();
+        batch.set_enabled("A", &profile, true)?;
+        batch.pin("A", &profile, &shared)?;
+        store.save_batch(&empty, &batch).await?;
+        let state = store.resolve("A", &profile).await?;
+        assert_eq!(serde_json::to_value(&state)?["pinned"], true);
+        for enabled in [false, true] {
+            let (before, after) = store.set("A", &profile, enabled, state.source.as_deref()).await?;
+            assert!(store.resolve("A", &profile).await?.pinned.is_none());
+            store.save_batch(&after, &before).await?;
+            assert_eq!(store.resolve("A", &profile).await?.pinned.as_ref(), Some(&shared));
+        }
+        let updated = serde_yaml_ng::from_str("dns: {proxy-server-nameserver: [1.1.1.1]}")?;
+        assert!(store.resolve("A", &updated).await?.invalidated);
+        assert!(store.load().await?.snapshot("A").is_none());
+        assert!(!store.resolve("A", &profile).await?.enabled);
         Ok(())
     }
 }
