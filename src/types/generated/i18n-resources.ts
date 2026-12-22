@@ -788,6 +788,86 @@ export interface TranslationResources {
           }
         }
       }
+      dnsPrivacy: {
+        after: string
+        again: string
+        alibaba: string
+        apply: string
+        applying: string
+        autoRedirect: string
+        autoRoute: string
+        before: string
+        bootstrap: string
+        busy: string
+        cancel: string
+        certificate: string
+        check: string
+        checking: string
+        cloudflare: string
+        confirmation: string
+        count: string
+        current: string
+        custom: string
+        disable: string
+        disabled: string
+        ecs: string
+        edit: string
+        enable: string
+        exclusions: string
+        failed: string
+        filter: string
+        google: string
+        hijack: string
+        inherits: string
+        invalid: string
+        listen: string
+        loaded: string
+        manual: string
+        na: string
+        native: string
+        network: string
+        none: string
+        notice: string
+        off: string
+        ok: string
+        on: string
+        ordinary: string
+        original: string
+        pending: string
+        plaintext: string
+        policy: string
+        profiles: string
+        proxyLoop: string
+        replace: string
+        restore: string
+        restored: string
+        restoreFailed: string
+        risk: string
+        route: string
+        routing: string
+        runtime: string
+        safe: string
+        saved: string
+        scope: string
+        shared: string
+        skip: string
+        smart: string
+        special: string
+        stale: string
+        strengthen: string
+        strictRoute: string
+        targeted: string
+        tcp: string
+        tencent: string
+        test: string
+        timeout: string
+        title: string
+        tun: string
+        unknown: string
+        unsupported: string
+        untested: string
+        warning: string
+      }
       feedback: {
         errors: {
           clash: {
