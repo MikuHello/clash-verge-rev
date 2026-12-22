@@ -17,11 +17,7 @@ impl State {
         if !self.special {
             return Ok((!self.enabled).then_some(true));
         }
-        match choice {
-            Some(enabled) => Ok(Some(enabled)),
-            None if self.enabled && shared_changed => Err("confirmation"),
-            None => Ok(None),
-        }
+        Ok(choice)
     }
 }
 pub fn check_token(token: &str, fresh: &str) -> Result<(), &'static str> {
@@ -35,14 +31,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn enabled_special_needs_a_choice_only_when_shared_template_changes() {
+    fn enabled_special_keeps_current_settings_without_a_choice() {
         let state = State {
             special: true,
             enabled: true,
             pending: false,
             current: false,
         };
-        assert_eq!(state.decide(true, None), Err("confirmation"));
+        assert_eq!(state.decide(true, None), Ok(None));
         assert_eq!(state.decide(false, None), Ok(None));
         assert_eq!(state.decide(true, Some(false)), Ok(Some(false)));
     }
