@@ -1,6 +1,6 @@
 # Matt 工作分支
 
-个人 Fork 的 `matt` 分支是 Matt 工作区。使用已安装的 Matt Skills，项目约定优先于技能模板。
+日常开发用 `matt`，`dev` 仅用于同步上游。使用已安装的 Matt Skills，项目约定优先于技能模板。
 
 ## Agent skills
 
@@ -20,5 +20,5 @@
 
 - Matt 流程产生的资料、工作流配置和相关忽略规则独立提交，标题统一为 `matt: <摘要>`，例如 `matt: 更新工单分流规则`。仅同步到个人 Fork 的 `origin/matt`。
 - 可交付的源码、测试及项目文档按项目惯例提交，如 `feat: ...`、`fix: ...`、`test: ...`。即使使用 Matt 技能开发，也按交付内容分类。按路径暂存，提交前检查 `git diff --cached`，禁止混入工作区资料。
-- 保持 dev 干净。禁止将 matt 整体合并或压缩合并到 dev 或上游 PR 分支。从同步后的 dev 创建功能分支，逐个检查并按依赖顺序 cherry-pick 交付提交，跳过所有 `matt: ` 提交。
+- 禁止将 matt 整体合并或压缩合并到 dev 或上游 PR 分支。从同步后的 dev 创建功能分支，逐个检查并按依赖顺序 cherry-pick 交付提交，跳过所有 `matt: ` 提交。
 - 提交 PR 前对照目标分支检查完整差异和提交历史，例如 `git diff upstream/dev...HEAD` 与 `git log --oneline upstream/dev..HEAD`，确认不含 Matt 资料、个人忽略规则及无关改动。
