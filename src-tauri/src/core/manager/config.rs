@@ -44,6 +44,21 @@ enum ConfigApplication {
 
 pub(crate) struct ConfigUpdateGuard<'a>(&'a CoreManager);
 
+impl ConfigUpdateGuard<'_> {
+    pub(crate) async fn reload(&self) -> Result<()> {
+        let outcome = self.0.perform_config_update(None).await?;
+        if outcome.is_valid() {
+            Ok(())
+        } else {
+            Err(anyhow!("{outcome}"))
+        }
+    }
+
+    pub(crate) async fn restore_runtime(&self, path: PathBuf) -> Result<()> {
+        self.0.apply_config(path).await
+    }
+}
+
 impl Drop for ConfigUpdateGuard<'_> {
     fn drop(&mut self) {
         self.0.finish_config_update();
@@ -144,6 +159,18 @@ impl CoreManager {
         help::save_yaml(&runtime_path, &clash_config, Some("# Clash Verge Runtime")).await?;
         handle::Handle::notice_message(error_key, error_msg);
         Ok(())
+    }
+
+    /// Hold the core update slot through both file publication and any rollback.
+    pub(crate) fn begin_config_batch(&self) -> Option<ConfigUpdateGuard<'_>> {
+        if handle::Handle::global().is_exiting() || !self.try_start_config_update() {
+            return None;
+        }
+        Some(ConfigUpdateGuard(self))
+    }
+
+    pub(crate) fn active_generation(&self) -> Option<u64> {
+        self.current_core_readiness_generation()
     }
 
     pub async fn update_config_forced(&self) -> Result<ValidationOutcome> {

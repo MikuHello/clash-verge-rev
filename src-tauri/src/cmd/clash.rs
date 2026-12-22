@@ -33,6 +33,7 @@ pub async fn get_clash_info() -> CmdResult<ClashInfo> {
 
 #[tauri::command]
 pub async fn patch_clash_config(payload: Mapping) -> CmdResult {
+    let _guard = Config::lock_config_write().await;
     feat::patch_clash(&payload)
         .await
         .map_err(|error| proxy_aware_coded_error(&error, "CLASH_CONFIG_UPDATE_FAILED"))
@@ -118,6 +119,7 @@ pub async fn save_dns_config(dns_config: Mapping) -> CmdResult {
 
     let dns_path = dirs::app_home_dir().stringify_err()?.join(constants::files::DNS_CONFIG);
 
+    let _guard = PROFILE_WRITE_LOCK.lock().await;
     let yaml_str = yaml_emitter::to_mihomo_config_string(&dns_config).stringify_err()?;
     fs::write(&dns_path, yaml_str).await.stringify_err()?;
     logging!(info, Type::Config, "DNS config saved to {dns_path:?}");
