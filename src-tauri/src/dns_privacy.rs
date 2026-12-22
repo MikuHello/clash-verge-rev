@@ -137,28 +137,30 @@ fn endpoint(item: &Value, field: &mut Field, restore: bool) -> Value {
     format!("{address}#{}", retained.join("&")).into()
 }
 
-fn replacement(presets: &[Preset], values: &[Value]) -> Vec<Value> {
-    let mut suffixes = vec![];
-    for value in values {
-        let suffix = value.as_str().and_then(|v| v.find('#').map(|i| &v[i..])).unwrap_or("");
-        if !suffixes.contains(&suffix) {
-            suffixes.push(suffix);
-        }
-    }
-    if suffixes.is_empty() {
-        suffixes.push("");
-    }
-    let mut items = vec![];
-    for suffix in suffixes {
-        for preset in presets {
-            let item = Value::from(format!("{}{suffix}", preset.url()));
-            if !items.contains(&item) {
-                items.push(item);
-            }
-        }
-    }
-    items
+// Only discard known public plaintext resolvers. Unknown and local routes
+// can be the only way to resolve private names.
+fn removable(item: &Value) -> bool {
+    let Some(raw) = item.as_str() else {
+        return false;
+    };
+    let address = raw
+        .strip_prefix("udp://")
+        .or_else(|| raw.strip_prefix("tcp://"))
+        .unwrap_or(raw);
+    matches!(
+        address,
+        "8.8.8.8"
+            | "8.8.4.4"
+            | "1.1.1.1"
+            | "1.0.0.1"
+            | "223.5.5.5"
+            | "223.6.6.6"
+            | "119.29.29.29"
+            | "2400:3200::1"
+            | "2001:4860:4860::8888"
+    )
 }
+
 fn upstream(dns: &Mapping, key: &str, options: &Options) -> Field {
     let mut field = Field::new(format!("dns.{key}"), dns.get(key));
     let value = field.before.clone();
@@ -170,7 +172,7 @@ fn upstream(dns: &Mapping, key: &str, options: &Options) -> Field {
         let encrypted = inspect(item, &mut field, key == "default-nameserver");
         has_encrypted |= encrypted;
         let updated = endpoint(item, &mut field, encrypted && options.restore_certificate);
-        if encrypted || updated.as_str().is_some_and(|s| s.contains('#')) {
+        if encrypted || !removable(item) {
             preserve |= !encrypted;
             kept.push(updated.clone());
         }
@@ -184,27 +186,31 @@ fn upstream(dns: &Mapping, key: &str, options: &Options) -> Field {
     } else if let Some(first) = adjusted.first() {
         field.after = first.clone();
     }
-    if preserve && key != "nameserver" {
-        return field;
-    }
+
     if entries(&value).is_empty() && matches!(key, "nameserver" | "default-nameserver") {
         field.flag("unknown", if key == "nameserver" { "unknown" } else { "bootstrap" });
     }
     match key {
         "nameserver" => {
-            if !has_encrypted || !options.presets.is_empty() {
+            if kept.is_empty()
+                || (!options.presets.is_empty()
+                    && !preserve
+                    && !kept.iter().any(|item| item.as_str().is_some_and(|s| s.contains('#'))))
+            {
                 let presets = if options.presets.is_empty() {
                     &[Preset::Alibaba, Preset::Tencent][..]
                 } else {
                     &options.presets
                 };
-                kept = replacement(presets, &adjusted);
+                kept = presets.iter().map(|p| Value::from(p.url())).collect();
             }
         }
-        "default-nameserver" if kept.is_empty() => {
+        "default-nameserver" if !has_encrypted => {
             field.flag("unknown", "bootstrap");
             return field;
         }
+        "direct-nameserver" | "proxy-server-nameserver" if has_encrypted && kept.len() < adjusted.len() => {}
+        "default-nameserver" if preserve => return field,
         "default-nameserver" | "fallback" if !entries(&value).is_empty() => {}
         _ => return field,
     }
@@ -235,18 +241,24 @@ fn audit_dns(dns: &mut Mapping, options: &Options, fields: &mut Vec<Field>) {
     let mut inherited = ordinary.status;
     let routed = ordinary.reasons.contains(&"route");
     for key in ["nameserver-policy", "proxy-server-nameserver-policy"] {
-        if let Some(map) = dns.get(key).and_then(Value::as_mapping) {
+        let inactive = key == "proxy-server-nameserver-policy"
+            && entries(dns.get("proxy-server-nameserver").unwrap_or(&Value::Null)).is_empty();
+        if let Some(map) = dns.get_mut(key).and_then(Value::as_mapping_mut) {
             for (rule, value) in map {
                 let mut field = Field::new(format!("dns.{key}.{}", rule.as_str().unwrap_or("?")), Some(value));
-                if key == "proxy-server-nameserver-policy"
-                    && entries(dns.get("proxy-server-nameserver").unwrap_or(&Value::Null)).is_empty()
-                {
+                if inactive {
                     field.status = "na";
                 } else {
-                    for item in entries(value) {
-                        inspect(item, &mut field, false);
-                        endpoint(item, &mut field, false);
+                    let mut update = |item: &mut Value| {
+                        let encrypted = inspect(item, &mut field, false);
+                        *item = endpoint(item, &mut field, encrypted && options.restore_certificate);
+                    };
+                    if let Value::Sequence(items) = value {
+                        items.iter_mut().for_each(update);
+                    } else {
+                        update(value);
                     }
+                    field.after = value.clone();
                     if entries(value).is_empty() {
                         field.flag("unknown", "unknown");
                     }
@@ -371,11 +383,79 @@ pub fn optimize(shared: &Mapping, tun: &Mapping, options: &Options) -> Plan {
     plan
 }
 
+/// Bind only, without listening or sending traffic. Only address-in-use
+/// proves a collision because the core may run with different privileges.
+pub fn listener_conflict(current: Option<&Mapping>, next: &Mapping) -> bool {
+    fn listener(config: &Mapping) -> Option<SocketAddr> {
+        let dns = config.get("dns")?.as_mapping()?;
+        if dns.get("enable")?.as_bool() != Some(true) {
+            return None;
+        }
+        let raw = dns.get("listen")?.as_str()?;
+        if let Some(port) = raw.strip_prefix(':') {
+            return Some(SocketAddr::from(([0, 0, 0, 0], port.parse().ok()?)));
+        }
+        raw.parse().ok()
+    }
+    let Some(addr) = listener(next) else {
+        return false;
+    };
+    if current.and_then(listener) == Some(addr) {
+        return false;
+    }
+    [socket2::Type::DGRAM, socket2::Type::STREAM].into_iter().any(|kind| {
+        socket2::Socket::new(socket2::Domain::for_address(addr), kind, None)
+            .and_then(|sock| sock.bind(&addr.into()))
+            .is_err_and(|err| err.kind() == std::io::ErrorKind::AddrInUse)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     fn parse(text: &str) -> Mapping {
         serde_yaml_ng::from_str(text).unwrap()
+    }
+
+    #[test]
+    fn restore_certificate_in_policy_preserves_rule_and_route() {
+        let shared = parse("dns: {nameserver-policy: {corp: 'tls://internal#group&skip-cert-verify=true'}}");
+        let plan = optimize(
+            &shared,
+            &Mapping::new(),
+            &Options {
+                restore_certificate: true,
+                ..Default::default()
+            },
+        );
+        assert_eq!(plan.shared["dns"]["nameserver-policy"]["corp"], "tls://internal#group");
+    }
+    #[test]
+    fn listener_preflight_rejects_new_collision_but_allows_existing_core() -> std::io::Result<()> {
+        let occupied = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        let active = parse(&format!("dns: {{enable: true, listen: '{}'}}", occupied.local_addr()?));
+        assert!(listener_conflict(None, &active));
+        assert!(!listener_conflict(Some(&active), &active));
+        Ok(())
+    }
+    #[test]
+    fn smart_removes_public_plaintext_from_mixed_direct_and_proxy_lists() {
+        for key in ["direct-nameserver", "proxy-server-nameserver"] {
+            let shared = parse(&format!("dns: {{{key}: [8.8.8.8, 10.0.0.1, 'tls://example.org']}}"));
+            let plan = optimize(&shared, &Mapping::new(), &Options::default());
+            assert_eq!(
+                plan.shared["dns"][key],
+                parse("v: [10.0.0.1, 'tls://example.org']")["v"]
+            );
+        }
+    }
+
+    #[test]
+    fn smart_preserves_unresolved_resolvers() {
+        let shared = parse(
+            "dns: {enable: true, nameserver: [system, dhcp://eth0, 127.0.0.1, 'udp://192.168.0.1', '8.8.8.8#Proxy'], fallback: [local, unknown]}",
+        );
+        assert_eq!(optimize(&shared, &Mapping::new(), &Options::default()).shared, shared);
     }
 
     #[test]
@@ -400,7 +480,7 @@ mod tests {
         let plan = optimize(&shared, &Mapping::new(), &Options::default());
         let dns = &plan.shared["dns"];
         assert_eq!(dns["nameserver"][0], "https://dns.alidns.com/dns-query");
-        assert_eq!(dns["default-nameserver"][0], "tls://[2001:db8::1]");
+        assert_eq!(dns["default-nameserver"], shared["dns"]["default-nameserver"]);
         assert_eq!(dns["fallback"], Value::Sequence(vec![]));
         assert_eq!(dns["nameserver-policy"], shared["dns"]["nameserver-policy"]);
         assert!(
@@ -433,12 +513,9 @@ mod tests {
         let plan = optimize(&shared, &Mapping::new(), &options);
         assert_eq!(
             plan.shared["dns"]["nameserver"][0],
-            "https://dns.google/dns-query#group&ecs=192.0.2.0/24"
+            "https://example.com/dns-query#group&ecs=192.0.2.0/24"
         );
-        assert_eq!(
-            plan.shared["dns"]["nameserver"][1],
-            "https://cloudflare-dns.com/dns-query#group&ecs=192.0.2.0/24"
-        );
+        assert_eq!(plan.shared["dns"]["nameserver"].as_sequence().unwrap().len(), 1);
     }
 
     #[test]
@@ -502,10 +579,7 @@ mod tests {
                 .iter()
                 .any(|f| f.path == "dns.direct-nameserver" && f.status == "risk")
         );
-        assert_eq!(
-            plan.shared["dns"]["nameserver"][0],
-            "https://dns.alidns.com/dns-query#Proxy"
-        );
+        assert_eq!(plan.shared["dns"]["nameserver"][0], "8.8.8.8#Proxy");
         let mut independent = shared;
         independent["dns"]["direct-nameserver-follow-policy"] = false.into();
         let plan = optimize(&independent, &Mapping::new(), &Options::default());

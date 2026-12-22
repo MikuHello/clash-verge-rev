@@ -800,6 +800,7 @@ export interface TranslationResources {
         bootstrap: string
         busy: string
         cancel: string
+        candidate: string
         certificate: string
         check: string
         checking: string
@@ -821,6 +822,7 @@ export interface TranslationResources {
         inherits: string
         invalid: string
         listen: string
+        listenConflict: string
         loaded: string
         manual: string
         na: string

@@ -38,11 +38,14 @@ export const applyPrivacy = (
   token: string,
   choices: ReturnType<typeof summarize>['choices'],
 ) =>
-  invoke<{ saved: string[]; verified: boolean }>('apply_dns_privacy', {
-    options,
-    token,
-    choices,
-  })
+  invoke<{ saved: string[]; verified: boolean; runtime: Plan | null }>(
+    'apply_dns_privacy',
+    {
+      options,
+      token,
+      choices,
+    },
+  )
 export interface Profile {
   uid: string
   name: string
@@ -117,8 +120,8 @@ export function runtimeStatus(
   verified: boolean,
   fields: Pick<Field, 'status'>[],
 ): Field['status'] {
-  if (!verified || !fields.length) return 'unknown'
   if (fields.some((f) => f.status === 'risk')) return 'risk'
-  if (fields.some((f) => f.status === 'unknown')) return 'unknown'
+  if (!verified || !fields.length || fields.some((f) => f.status === 'unknown'))
+    return 'unknown'
   return fields.some((f) => f.status === 'safe') ? 'safe' : 'na'
 }

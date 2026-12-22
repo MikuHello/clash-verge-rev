@@ -58,6 +58,7 @@ pub struct Choice {
 #[derive(Serialize)]
 pub struct Report {
     saved: Vec<String>,
+    runtime: Option<Plan>,
     verified: bool,
 }
 
@@ -187,6 +188,54 @@ async fn scan_profiles(
     Ok((rows, STANDARD.encode(digest.finalize())))
 }
 
+fn parse_template(text: &str) -> Result<Mapping> {
+    let mut shared = serde_yaml_ng::from_str::<Mapping>(text)?;
+    if !shared.contains_key("dns") {
+        // Older versions stored the bare DNS section.
+        let hosts = shared.remove("hosts");
+        ensure!(
+            !shared.is_empty()
+                && shared.keys().all(|key| matches!(
+                    key.as_str(),
+                    Some(
+                        "enable"
+                            | "listen"
+                            | "ipv6"
+                            | "ipv6-timeout"
+                            | "prefer-h3"
+                            | "respect-rules"
+                            | "use-hosts"
+                            | "use-system-hosts"
+                            | "enhanced-mode"
+                            | "fake-ip-range"
+                            | "fake-ip-range6"
+                            | "fake-ip-filter"
+                            | "fake-ip-filter-mode"
+                            | "fake-ip-ttl"
+                            | "cache-algorithm"
+                            | "cache-max-size"
+                            | "nameserver"
+                            | "default-nameserver"
+                            | "fallback"
+                            | "fallback-filter"
+                            | "nameserver-policy"
+                            | "proxy-server-nameserver"
+                            | "proxy-server-nameserver-policy"
+                            | "direct-nameserver"
+                            | "direct-nameserver-follow-policy"
+                    )
+                ))
+        );
+        let dns = std::mem::take(&mut shared);
+        if let Some(hosts) = hosts {
+            shared.insert("hosts".into(), hosts);
+        }
+        shared.insert("dns".into(), dns.into());
+    }
+    ensure!(shared.get("dns").is_some_and(Value::is_mapping) && shared.get("hosts").is_none_or(Value::is_mapping));
+    Ok(shared)
+}
+
 async fn inspect(options: &Options) -> Result<Batch> {
     let home = dirs::app_home_dir()?;
     let verge = Config::verge().await.data_arc();
@@ -202,13 +251,7 @@ async fn inspect(options: &Options) -> Result<Batch> {
     let active = verge.enable_tun_mode.unwrap_or(false) && !Config::tun_suppressed_for_session();
     tun.insert("enable".into(), active.into());
     let text = tokio::fs::read_to_string(home.join(files::DNS_CONFIG)).await?;
-    let mut shared = serde_yaml_ng::from_str::<Mapping>(&text)?;
-    if !shared.contains_key("dns") {
-        // Older versions stored the bare DNS section.
-        let dns = std::mem::take(&mut shared);
-        shared.insert("dns".into(), dns.into());
-    }
-    ensure!(shared.get("dns").is_some_and(Value::is_mapping) && shared.get("hosts").is_none_or(Value::is_mapping));
+    let shared = parse_template(&text)?;
     let mut plan = optimize(&shared, &tun, options);
     let shared_changed = shared != plan.shared;
 
@@ -305,7 +348,7 @@ impl Batch {
 pub async fn apply_dns_privacy(options: Options, token: String, choices: Vec<Choice>) -> Result<Report, &'static str> {
     let _profile = PROFILE_WRITE_LOCK.lock().await;
     let _config = Config::lock_config_write().await;
-    let guard = CoreManager::global().begin_config_batch().ok_or("busy")?;
+    let mut guard = CoreManager::global().begin_config_batch().ok_or("busy")?;
     let batch = inspect(&options).await.map_err(|_| "stale")?;
     decision::check_token(&token, &batch.preview.token)?;
     let (next, saved) = batch.stage(choices)?;
@@ -326,7 +369,7 @@ pub async fn apply_dns_privacy(options: Options, token: String, choices: Vec<Cho
         .map_err(|_| "failed")?;
     let clash = Config::clash().await;
     let transaction = DraftTransaction::begin(vec![&clash]).map_err(|_| "busy")?;
-    let mut attempted_reload = false;
+    let mut conflict = false;
     batch
         .store
         .save_batch(&batch.original, &next)
@@ -355,32 +398,49 @@ pub async fn apply_dns_privacy(options: Options, token: String, choices: Vec<Cho
             });
             clash.latest_arc().save_config().await?;
         }
-        attempted_reload = true;
-        guard.reload().await?;
+        guard
+            .reload(|current, next| {
+                conflict = crate::dns_privacy::listener_conflict(
+                    current.config.as_ref(),
+                    next.config.as_ref().context("missing runtime")?,
+                );
+                ensure!(!conflict);
+                Ok(())
+            })
+            .await?;
         Ok(())
     }
     .await;
     if result.is_err() {
         transaction.rollback();
         let mut restored = restore_files(&snapshots).await.is_ok();
-        if attempted_reload {
-            let runtime_restored =
-                restore_files(&previous).await.is_ok() && guard.restore_runtime(runtime).await.is_ok();
+        if guard.file_touched() {
+            let runtime_restored = restore_files(&previous).await.is_ok()
+                && (!guard.live_touched() || guard.restore_runtime(runtime).await.is_ok());
             restored &= runtime_restored;
         }
-        if let Ok(mut confirmed) = CONFIRMED.lock() {
+        if guard.live_touched()
+            && let Ok(mut confirmed) = CONFIRMED.lock()
+        {
             *confirmed = None;
+        }
+        if conflict && restored {
+            return Err("listenConflict");
         }
         return Err(if restored { "restored" } else { "restoreFailed" });
     }
     transaction.commit();
-    let key = runtime_state().await.ok().and_then(|(_, key)| key);
+    let (runtime, key) = runtime_state().await.unwrap_or_default();
     let verified = key.is_some();
     if let Ok(mut confirmed) = CONFIRMED.lock() {
         *confirmed = key;
     }
     Handle::refresh_clash();
-    Ok(Report { saved, verified })
+    Ok(Report {
+        saved,
+        verified,
+        runtime,
+    })
 }
 
 #[cfg(test)]
@@ -405,6 +465,13 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn preview_preserves_legacy_hosts_and_rejects_unrelated_data() -> Result<()> {
+        let shared = parse_template("nameserver: [system]\nhosts: {corp: 127.0.0.1}")?;
+        assert_eq!(shared["hosts"]["corp"], "127.0.0.1");
+        assert!(parse_template("nameserver: [system]\nsecret: private").is_err());
+        Ok(())
+    }
     #[test]
     fn preview_rejects_malformed_sections_and_omits_non_dns_data() -> Result<()> {
         let path = Path::new("synthetic.yaml");

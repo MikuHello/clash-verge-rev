@@ -415,6 +415,8 @@ export const translationKeys = [
   'settings.dnsPrivacy.applying',
   'settings.dnsPrivacy.none',
   'settings.dnsPrivacy.current',
+  'settings.dnsPrivacy.candidate',
+  'settings.dnsPrivacy.listenConflict',
   'settings.dnsPrivacy.runtime',
   'settings.dnsPrivacy.scope',
   'settings.dnsPrivacy.shared',

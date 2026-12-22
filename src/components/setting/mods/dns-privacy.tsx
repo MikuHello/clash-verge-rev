@@ -46,6 +46,7 @@ const errors = [
   'busy',
   'confirmation',
   'pending',
+  'listenConflict',
   'restored',
   'restoreFailed',
 ] as const
@@ -200,16 +201,28 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const summary = summarize(profiles, !!preview?.sharedChanged, decisions)
   const special = profiles.filter((p) => p.special || p.pending)
   const ordinary = profiles.filter((p) => !p.special && !p.pending)
-  const fields = preview?.plan.fields ?? []
-  const dns = fields.filter((f) => !f.path.startsWith('tun.'))
-  const tun = fields.filter((f) => f.path.startsWith('tun.'))
+  const planned = preview?.plan.fields ?? []
+  const dns = planned.filter((f) => !f.path.startsWith('tun.'))
+  const tun = planned.filter((f) => f.path.startsWith('tun.'))
   const hasChanges =
     summary.changed || preview?.sharedChanged || tun.some(changed)
   const targets = preview ? probeTargets(preview.plan.shared) : []
   const canStrengthen = !tun.some((f) => f.reasons.includes('autoRoute'))
-  const runtime = runtimeStatus(
-    !!preview?.verified,
-    preview?.runtime?.fields ?? [],
+  const state = result ?? preview
+  const fields = state?.runtime?.fields ?? []
+  const runtime = runtimeStatus(!!state?.verified, fields)
+  const details = state && (
+    <details open={runtime !== 'safe'}>
+      <summary>
+        {state.verified ? t('runtime') : t('candidate')} · {t(runtime)}
+      </summary>
+      <Fields
+        fields={
+          state.verified ? fields : fields.filter((f) => f.status !== 'safe')
+        }
+        runtime
+      />
+    </details>
   )
   const apply = async () => {
     if (!preview || busy || summary.blocked || !hasChanges) return
@@ -342,6 +355,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
               {result.verified ? t('loaded') : t('unknown')}
             </Typography>
           )}
+          {result && details}
           {preview && (
             <Box
               component="fieldset"
@@ -490,19 +504,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                   {t('edit')}
                 </Button>
               </details>
-              <details>
-                <summary>
-                  {t('runtime')} · {t(runtime)}
-                </summary>
-                {!preview.verified && (
-                  <Typography variant="body2">
-                    {t('unknown')} · {t('current')}
-                  </Typography>
-                )}
-                {preview.verified && preview.runtime && (
-                  <Fields fields={preview.runtime.fields} runtime />
-                )}
-              </details>
+              {details}
               <Typography variant="caption" color="text.secondary">
                 {t('scope')}
               </Typography>

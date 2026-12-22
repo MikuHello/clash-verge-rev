@@ -104,6 +104,7 @@ it('limits manual probes to configured presets and avoids bypassing custom routi
   ).toEqual([])
 })
 it('never confirms security for an unverified runtime or a partially unknown resolver path', () => {
+  expect(runtimeStatus(false, [{ status: 'risk' }])).toBe('risk')
   expect(runtimeStatus(false, [{ status: 'safe' }])).toBe('unknown')
   expect(runtimeStatus(true, [{ status: 'safe' }, { status: 'unknown' }])).toBe(
     'unknown',
