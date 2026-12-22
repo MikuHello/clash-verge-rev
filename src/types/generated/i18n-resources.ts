@@ -812,6 +812,7 @@ export interface TranslationResources {
         confirmed: string
         count: string
         current: string
+        currentConfig: string
         custom: string
         directServers: string
         disable: string

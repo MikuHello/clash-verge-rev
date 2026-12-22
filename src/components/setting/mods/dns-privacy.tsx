@@ -249,6 +249,7 @@ function Fields({
           color={field.status === 'risk' ? 'warning.main' : 'text.secondary'}
         >
           {[
+            ...(diff && field.status === 'risk' ? [t('currentConfig')] : []),
             t(field.status),
             ...field.reasons.map((reason) => reasons[reason] ?? t('unknown')),
           ].join(' · ')}
@@ -310,8 +311,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   }
   const profiles = preview?.profiles ?? []
   const summary = summarize(profiles, !!preview?.sharedChanged, decisions)
-  const special = profiles.filter((p) => p.special || p.pending)
-  const ordinary = profiles.filter((p) => !p.special && !p.pending)
+  const { affected, remaining, ordinary, pending } = summary
   const planned = preview?.plan.fields ?? []
   const dns = planned.filter((f) => !f.path.startsWith('tun.'))
   const tun = planned.filter((f) => f.path.startsWith('tun.'))
@@ -439,12 +439,6 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
     .filter((f) => f !== primary)
     .map((f) => fieldName(f.path))
   if (summary.changed) others.push(t('profileChange'))
-  const remaining = special.filter(
-    (p) => !p.pending && !(p.enabled && preview?.sharedChanged),
-  )
-  const affected = special.filter(
-    (p) => !p.pending && p.enabled && preview?.sharedChanged,
-  )
   return (
     <>
       <DnsViewer ref={dnsRef} />
@@ -479,7 +473,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
             '& summary': {
               cursor: 'pointer',
               py: 0.6,
-              color: 'text.secondary',
+              color: 'text.primary',
             },
             '& .MuiFormControlLabel-label': { fontSize: 14 },
           }}
@@ -522,12 +516,13 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                 <Typography variant="body2" color="text.secondary">
                   {t(
                     summary.required.length ? 'count' : 'confirmed',
-                    summary.enabled - summary.required.length,
+                    summary.enabled,
                   )}
                 </Typography>
               </Box>
-              {special.filter((p) => p.pending).map(renderProfile)}
-              {(special.length > 0 || ordinary.some((p) => !p.enabled)) && (
+              {pending.map(renderProfile)}
+              {(ordinary.length < profiles.length ||
+                ordinary.some((p) => !p.enabled)) && (
                 <Alert severity="warning" sx={{ mb: 1 }}>
                   {t('warning')}
                 </Alert>

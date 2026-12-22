@@ -21,7 +21,25 @@ const special = {
   original: {},
 }
 it('requires explicit consent for each active special profile before changing the shared template', () => {
-  expect(summarize([special], true, new Map()).blocked).toBe('confirmation')
+  const other = { ...special, uid: 'b', current: false }
+  const unreadable = { ...other, uid: 'c', pending: true, enabled: false }
+  const ordinary = { ...other, uid: 'd', special: false }
+  const inactive = { ...other, uid: 'e', enabled: false }
+  expect(
+    summarize(
+      [special, other, unreadable, ordinary, inactive],
+      true,
+      new Map([['a', true]]),
+    ),
+  ).toMatchObject({
+    blocked: 'confirmation',
+    affected: [special, other],
+    required: [other],
+    remaining: [inactive],
+    ordinary: [ordinary],
+    pending: [unreadable],
+    enabled: 2,
+  })
 })
 it('includes ordinary profiles and explicitly enabled special profiles, without re-enabling opted out profiles', () => {
   const profiles = [

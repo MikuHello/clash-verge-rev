@@ -71,11 +71,17 @@ test('review shared DNS changes and explicitly opt a custom profile out before a
     await act(async () => root.render(<DnsPrivacy openTun={() => {}} />))
     await act(async () => button('检查').click())
     const dialog = document.querySelector('[role="dialog"]')!
-    expect(dialog.textContent).toContain('主 DNS 服务器')
+    await act(async () => button('共享 DNS').click())
+    expect(dialog.textContent).toContain('当前配置 · 发现风险 · 明文解析')
     expect(dialog.textContent).toContain('待确认 1 个订阅')
     expect(dialog.textContent).toContain('Office')
     expect(dialog.textContent).toContain('主 DNS 服务器将改为 Google (DoH)')
-    expect(dialog.textContent).not.toContain('将有 0 个订阅')
+    expect(dialog.textContent).toContain(
+      '当前已使用共享 DNS，继续使用将切换到新配置',
+    )
+    expect(dialog.textContent).toContain(
+      '应用后，0 个订阅将使用共享 DNS，待确认的另计',
+    )
     expect(button('一键应用').disabled).toBe(true)
     await act(async () =>
       dialog

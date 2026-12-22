@@ -65,36 +65,43 @@ export function summarize(
   sharedChanged: boolean,
   decisions: Map<string, boolean>,
 ) {
-  const required = profiles.filter(
-    (p) =>
-      !p.pending &&
-      sharedChanged &&
-      p.special &&
-      p.enabled &&
-      !decisions.has(p.uid),
-  )
+  const affected: Profile[] = []
+  const remaining: Profile[] = []
+  const ordinary: Profile[] = []
+  const pending: Profile[] = []
   const choices: { uid: string; enabled: boolean }[] = []
   let enabled = 0
   let changed = false
   for (const p of profiles) {
-    if (p.pending) continue
+    if (p.pending) {
+      pending.push(p)
+      continue
+    }
+    if (!p.special) ordinary.push(p)
+    else if (sharedChanged && p.enabled) affected.push(p)
+    else remaining.push(p)
     const next = p.special ? (decisions.get(p.uid) ?? p.enabled) : true
     if (p.special && decisions.has(p.uid))
       choices.push({ uid: p.uid, enabled: next })
     if (next) enabled++
     if (next !== p.enabled) changed = true
   }
-  const pending = profiles.some(
-    (p) => p.pending && (p.current || (sharedChanged && p.enabled)),
+  const required = affected.filter((p) => !decisions.has(p.uid))
+  const blockedByPending = pending.some(
+    (p) => p.current || (sharedChanged && p.enabled),
   )
   return {
+    affected,
+    remaining,
+    ordinary,
+    pending,
     required,
-    blocked: pending
+    blocked: blockedByPending
       ? ('pending' as const)
       : required.length
         ? ('confirmation' as const)
         : null,
-    enabled,
+    enabled: enabled - required.length,
     changed,
     choices,
   }
