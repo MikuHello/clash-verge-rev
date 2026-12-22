@@ -807,6 +807,7 @@ export interface TranslationResources {
         certificate: string
         changeCount: string
         check: string
+        checkFailed: string
         checking: string
         cloudflare: string
         compare: string
@@ -825,6 +826,7 @@ export interface TranslationResources {
         enable: string
         encryption: string
         encryptionHint: string
+        encryptionUnknown: string
         excluded: string
         exclusions: string
         failed: string
@@ -836,6 +838,7 @@ export interface TranslationResources {
         incomplete: string
         inherits: string
         intercept: string
+        interceptionUnknown: string
         invalid: string
         keep: string
         keepHint: string
@@ -864,6 +867,7 @@ export interface TranslationResources {
         proxyLoop: string
         proxyPolicy: string
         proxyServers: string
+        redirectOff: string
         reset: string
         restore: string
         restored: string
@@ -873,6 +877,7 @@ export interface TranslationResources {
         runtime: string
         safe: string
         saved: string
+        savedOne: string
         scope: string
         settingsSaved: string
         shared: string
@@ -881,6 +886,7 @@ export interface TranslationResources {
         smart: string
         special: string
         stale: string
+        strictOff: string
         strictRoute: string
         takeover: string
         takeoverHint: string
@@ -893,6 +899,7 @@ export interface TranslationResources {
         timeout: string
         title: string
         tun: string
+        tunApplied: string
         unchanged: string
         unknown: string
         unset: string

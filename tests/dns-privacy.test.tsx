@@ -96,13 +96,25 @@ test.each([
         reasons: ['strictRoute'],
       },
     )
+  if (!advanced) {
+    for (const uid of ['b', 'c']) {
+      preview.profiles.push({
+        ...preview.profiles[0]!,
+        uid,
+        name: uid,
+        current: false,
+        special: false,
+        pinned: false,
+      })
+    }
+  }
   vi.mocked(invoke).mockResolvedValueOnce(preview)
   if (!advanced)
     vi.mocked(invoke)
       .mockResolvedValueOnce('unsupported')
       .mockResolvedValueOnce('timeout')
   vi.mocked(invoke).mockResolvedValueOnce({
-    saved: advanced ? ['a'] : [],
+    saved: advanced ? ['a'] : ['b', 'c'],
     verified: advanced,
     runtime: advanced
       ? {
@@ -131,7 +143,9 @@ test.each([
     expect(dialog.textContent).toContain('DNS 加密')
     expect(dialog.textContent).not.toContain('可以优化')
     expect(dialog.textContent).not.toContain('共享配置')
-    expect(dialog.textContent).toContain(advanced ? '无法确认' : '明文解析')
+    expect(dialog.textContent).toContain(
+      advanced ? '无法确认是否已加密' : '明文解析',
+    )
     expect(dialog.textContent).not.toContain('配置达标')
     expect(dialog.textContent?.includes('DNS 接管')).toBe(!advanced)
     expect(dialog.textContent).not.toContain('严格路由')
@@ -237,14 +251,58 @@ test.each([
       }),
     )
     expect(dialog.textContent).toContain(
-      advanced ? '已保存 · 更新 1 个订阅' : '设置已保存',
+      advanced ? '已为 1 个订阅保存 DNS 设置' : '已为 2 个订阅保存 DNS 设置',
     )
     expect(dialog.textContent).toContain(
-      advanced ? '当前订阅已加载' : '尚未确认当前订阅是否已加载',
+      advanced ? '当前订阅已应用新设置' : '无法确认新设置是否已生效',
     )
     if (advanced) expect(dialog.textContent).toContain('接管不完整')
     expect(dialog.textContent?.includes('当前订阅的 DNS 未更改')).toBe(
       !advanced,
+    )
+    const tunPreview: Preview = {
+      ...preview,
+      profiles: advanced ? [] : preview.profiles,
+      sharedChanged: false,
+      plan: {
+        shared: {},
+        tun: {},
+        fields: [
+          {
+            path: 'tun.dns-hijack',
+            status: 'risk',
+            reasons: ['tcp'],
+            before: ['any:53'],
+            after: ['any:53', 'tcp://any:53'],
+          },
+        ],
+      },
+    }
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(tunPreview)
+      .mockResolvedValueOnce({
+        saved: [],
+        verified: true,
+        runtime: { ...tunPreview.plan, fields: [] },
+        listener_unverified: false,
+      })
+    await act(async () => button('重新检查').click())
+    await act(async () => button('一键优化').click())
+    expect(dialog.textContent).toContain('设置已保存')
+    expect(dialog.textContent).toContain('虚拟网卡设置已生效')
+    expect(dialog.textContent).not.toContain('当前订阅')
+    vi.mocked(invoke).mockRejectedValueOnce('failed')
+    await act(async () => button('重新检查').click())
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+      '检查 DNS 设置失败',
+    )
+    vi.mocked(invoke)
+      .mockResolvedValueOnce(preview)
+      .mockRejectedValueOnce('failed')
+    await act(async () => button('重新检查').click())
+    await act(async () => button('一键优化').click())
+    expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
+      '保存设置失败',
     )
   } finally {
     await act(async () => root.unmount())

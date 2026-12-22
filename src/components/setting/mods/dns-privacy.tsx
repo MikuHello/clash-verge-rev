@@ -381,9 +381,12 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const [options, setOptions] = useState(defaults)
   const [preview, setPreview] = useState<Preview>()
   const [busy, setBusy] = useState<'checking' | 'applying' | 'test'>()
-  const [error, setError] = useState<(typeof errors)[number]>()
+  const [error, setError] = useState<(typeof errors)[number] | 'checkFailed'>()
   const [result, setResult] = useState<
-    Awaited<ReturnType<typeof applyPrivacy>> & { currentKept: boolean }
+    Awaited<ReturnType<typeof applyPrivacy>> & {
+      currentKept: boolean
+      feedback?: 'loaded' | 'tunApplied' | 'unverified'
+    }
   >()
   const [probes, setProbes] = useState<
     Awaited<ReturnType<typeof probePrivacy>>[]
@@ -412,7 +415,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
       if (id === generationRef.current) setPreview(data)
     } catch {
       if (id === generationRef.current) {
-        setError('failed')
+        setError('checkFailed')
         setPreview(undefined)
       }
     } finally {
@@ -432,13 +435,8 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const state = result ?? preview
   const fields = state?.runtime?.fields ?? planned
   const tunFields = fields.filter((f) => f.path.startsWith('tun.'))
-  const runtime = runtimeStatus(!!state?.verified, fields)
   const details = state?.runtime && fields.length > 0 && (
-    <Disclosure
-      label={
-        (state.verified ? t('runtime') : t('candidate')) + ' · ' + t(runtime)
-      }
-    >
+    <Disclosure label={state.verified ? t('runtime') : t('candidate')}>
       {() => <Fields fields={fields} singleColumn />}
     </Disclosure>
   )
@@ -447,11 +445,21 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
     setBusy('applying')
     try {
       const report = await applyPrivacy(options, preview.token, summary.choices)
+      const current = profiles.find((p) => p.current)
+      const currentSaved = current && report.saved.includes(current.uid)
       setResult({
         ...report,
-        currentKept: profiles.some(
-          (p) => p.current && p.special && !decisions.has(p.uid),
-        ),
+        currentKept:
+          !!current &&
+          !currentSaved &&
+          (preview.sharedChanged || report.saved.length > 0),
+        feedback: !report.verified
+          ? 'unverified'
+          : currentSaved
+            ? 'loaded'
+            : tun.some(changed)
+              ? 'tunApplied'
+              : undefined,
       })
     } catch (e) {
       setError(errors.find((code) => code === e) ?? 'failed')
@@ -599,25 +607,54 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const keeping = profiles.some(
     (p) => p.special && !p.pending && !decisions.has(p.uid),
   )
-  const statusRow = (label: string, hint: string, group: Field[]) => {
+  const statusRow = (kind: 'encryption' | 'takeover', group: Field[]) => {
+    if (!group.length) return null
+    const label = t(kind)
+    const hint = t(kind === 'encryption' ? 'encryptionHint' : 'takeoverHint')
     const status = runtimeStatus(!!state?.verified, group)
-    const risks = group.filter((field) => field.status === 'risk')
+    const reasons = group
+      .filter((field) => field.status === status)
+      .flatMap((field) => field.reasons)
     const reason = (
-      ['disabled', 'plaintext', 'tcp', 'certificate'] as const
-    ).find((key) => risks.some((field) => field.reasons.includes(key)))
+      [
+        'disabled',
+        'plaintext',
+        'tcp',
+        'certificate',
+        'targeted',
+        'autoRoute',
+        'exclusions',
+        'hijack',
+        'bootstrap',
+        'proxyLoop',
+        'ecs',
+        'route',
+        'filter',
+        'policy',
+        'presetSkipped',
+        'strictRoute',
+        'autoRedirect',
+      ] as const
+    ).find((key) => reasons.includes(key))
+    const message = () => {
+      if (reason === 'tcp') return t('incomplete')
+      if (reason === 'certificate') return t('skip')
+      if (reason === 'strictRoute') return t('strictOff')
+      if (reason === 'autoRedirect') return t('redirectOff')
+      if (reason) return t(reason)
+      if (status === 'unknown')
+        return t(
+          kind === 'encryption' ? 'encryptionUnknown' : 'interceptionUnknown',
+        )
+      return t(status)
+    }
     return (
       <SettingItem label={label} extra={<TooltipIcon title={hint} />}>
         <Typography
           variant="body2"
           color={status === 'risk' ? 'warning.main' : 'text.secondary'}
         >
-          {t(
-            reason === 'tcp'
-              ? 'incomplete'
-              : reason === 'certificate'
-                ? 'skip'
-                : (reason ?? status),
-          )}
+          {message()}
         </Typography>
       </SettingItem>
     )
@@ -674,7 +711,11 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
           }}
         >
           {error && (
-            <Typography role="alert" color="error">
+            <Typography
+              role="alert"
+              color="text.primary"
+              sx={{ borderLeft: 3, borderColor: 'error.main', pl: 1 }}
+            >
               {t(error)}
             </Typography>
           )}
@@ -683,26 +724,34 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
               {result && (
                 <strong role="status">
                   {result.saved.length
-                    ? t('saved', result.saved.length)
+                    ? t(
+                        result.saved.length === 1 ? 'savedOne' : 'saved',
+                        result.saved.length,
+                      )
                     : t('settingsSaved')}
                 </strong>
               )}
               {result && (
-                <Typography variant="body2">
-                  {result.currentKept && t('currentKept') + ' · '}
-                  {t(result.verified ? 'loaded' : 'unverified')}
-                </Typography>
+                <>
+                  {result.feedback && (
+                    <Typography variant="body2">
+                      {t(result.feedback)}
+                    </Typography>
+                  )}
+                  {result.currentKept && (
+                    <Typography variant="body2">{t('currentKept')}</Typography>
+                  )}
+                </>
               )}
               {fields.length > 0 &&
                 statusRow(
-                  t('encryption'),
-                  t('encryptionHint'),
+                  'encryption',
                   fields.filter(
                     (f) => f.path.startsWith('dns.') && f.path !== 'dns.listen',
                   ),
                 )}
               {tunFields.some((f) => f.status !== 'na') &&
-                statusRow(t('takeover'), t('takeoverHint'), tunFields)}
+                statusRow('takeover', tunFields)}
             </>
           )}
           {result?.listener_unverified && (
