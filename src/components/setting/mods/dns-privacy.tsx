@@ -972,7 +972,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
             flexWrap: 'wrap',
             px: 2,
             py: 1.5,
-            '& .MuiButton-text': { color: 'text.primary' },
+            '& .MuiButton-text:not(.Mui-disabled)': { color: 'text.primary' },
           }}
         >
           {footerStatus && (
