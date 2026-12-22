@@ -66,7 +66,15 @@ test.each([
         pinned: true,
         pending: false,
         original: { dns: { enable: false } },
-        before: { dns: { enable: true } },
+        before: {
+          dns: {
+            enable: true,
+            'enhanced-mode': 'fake-ip',
+            'fake-ip-range': '198.18.0.1/16',
+            ipv6: true,
+            'fallback-filter': { geoip: true },
+          },
+        },
         after: { dns: { enable: true } },
       },
     ],
@@ -180,7 +188,24 @@ test.each([
       expect(dialog.querySelector('table')?.textContent).toContain(
         '内置 DNS开启关闭',
       )
-      expect(dialog.textContent).toContain('技术详情')
+      const comparison = dialog.querySelector('table')!
+      for (const label of ['增强模式', 'Fake IP 范围', 'IPv6', 'GeoIP 过滤']) {
+        expect(comparison.textContent).toContain(label)
+      }
+      expect(comparison.textContent).not.toContain('dns.enhanced-mode')
+      const technical = Array.from(dialog.querySelectorAll('summary')).find(
+        (summary) => summary.textContent === '技术详情',
+      )!
+      await act(async () => {
+        const toggled = new Promise((resolve) =>
+          technical.parentElement!.addEventListener('toggle', resolve, {
+            once: true,
+          }),
+        )
+        technical.click()
+        await toggled
+      })
+      expect(dialog.textContent).toContain('dns.enhanced-mode')
       expect(dialog.querySelector('table')?.textContent).toContain('当前更改后')
       expect(dialog.textContent).toContain('订阅提供的设置')
       await act(async () => button('对比配置').click())

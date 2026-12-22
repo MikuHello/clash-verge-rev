@@ -165,6 +165,39 @@ function useFieldName() {
     'dns.nameserver-policy': t('policyServers'),
     'dns.proxy-server-nameserver-policy': t('proxyPolicy'),
     'dns.listen': translate('settings.modals.dns.fields.listen'),
+    'dns.enhanced-mode': translate('settings.modals.dns.fields.enhancedMode'),
+    'dns.fake-ip-range': translate('settings.modals.dns.fields.fakeIpRange'),
+    'dns.fake-ip-range6': translate('settings.modals.dns.fields.fakeIpRange6'),
+    'dns.fake-ip-filter-mode': translate(
+      'settings.modals.dns.fields.fakeIpFilterMode',
+    ),
+    'dns.fake-ip-filter': translate(
+      'settings.modals.dns.fields.fakeIpFilter.label',
+    ),
+    'dns.ipv6': translate('settings.modals.dns.fields.ipv6.label'),
+    'dns.prefer-h3': translate('settings.modals.dns.fields.preferH3.label'),
+    'dns.respect-rules': translate(
+      'settings.modals.dns.fields.respectRules.label',
+    ),
+    'dns.use-hosts': translate('settings.modals.dns.fields.useHosts.label'),
+    'dns.use-system-hosts': translate(
+      'settings.modals.dns.fields.useSystemHosts.label',
+    ),
+    'dns.direct-nameserver-follow-policy': translate(
+      'settings.modals.dns.fields.directPolicy.label',
+    ),
+    'dns.fallback-filter.geoip': translate(
+      'settings.modals.dns.fields.geoipFiltering.label',
+    ),
+    'dns.fallback-filter.geoip-code': translate(
+      'settings.modals.dns.fields.geoipCode',
+    ),
+    'dns.fallback-filter.ipcidr': translate(
+      'settings.modals.dns.fields.fallbackIpCidr.label',
+    ),
+    'dns.fallback-filter.domain': translate(
+      'settings.modals.dns.fields.fallbackDomain.label',
+    ),
     'tun.enable': translate('settings.modals.tun.title'),
     'tun.dns-hijack': t('intercept'),
     'tun.auto-route': translate('settings.modals.tun.fields.autoRoute'),
@@ -174,7 +207,15 @@ function useFieldName() {
     'tun.auto-redirect': translate('settings.modals.tun.fields.autoRedirect'),
   }
   return (path: string) => {
+    if (Object.hasOwn(names, path)) return names[path]
     const [group, key, ...rule] = path.split('.')
+    if (group === 'hosts')
+      return [
+        translate('settings.modals.dns.fields.hosts.label'),
+        path.slice(6),
+      ]
+        .filter(Boolean)
+        .join(' · ')
     return [
       names[group + '.' + key] ?? [group, key].filter(Boolean).join('.'),
       rule.join('.'),
