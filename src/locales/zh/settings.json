@@ -15,7 +15,6 @@
     "again": "重新检查",
     "checking": "正在检查本地配置…",
     "applying": "正在保存并加载配置…",
-    "none": "暂无改动",
     "current": "当前订阅",
     "candidate": "无法确认内核是否已加载此配置",
     "presetSkipped": "部分自定义解析设置已保留",

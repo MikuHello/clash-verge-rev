@@ -849,7 +849,6 @@ export interface TranslationResources {
         na: string
         native: string
         network: string
-        none: string
         notice: string
         off: string
         ok: string

@@ -354,13 +354,11 @@ function Fields({
     return <Typography variant="body2">{t('empty')}</Typography>
   return (
     <>
-      {singleColumn ? (
-        table(fields, false)
-      ) : changes.length ? (
-        table(changes, true)
-      ) : (
-        <Typography variant="body2">{t('none')}</Typography>
-      )}
+      {singleColumn
+        ? table(fields, false)
+        : changes.length
+          ? table(changes, true)
+          : null}
       {!singleColumn && unchanged.length > 0 && (
         <Disclosure label={t('unchanged', unchanged.length)}>
           {() => table(unchanged, false)}
@@ -426,6 +424,10 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
   const summary = summarize(profiles, !!preview?.sharedChanged, decisions)
 
   const planned = preview?.plan.fields ?? []
+  const changeCount = planned.filter(changed).length
+  const footerStatus = busy
+    ? t(busy === 'test' ? 'testing' : busy)
+    : summary.blocked && t(summary.blocked)
   const dns = planned.filter((f) => !f.path.startsWith('tun.'))
   const tun = planned.filter((f) => f.path.startsWith('tun.'))
   const tunChanged = tun.some(changed)
@@ -895,7 +897,9 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
                   )}
                   <Section
                     title={t('compare')}
-                    hint={t('changeCount', planned.filter(changed).length)}
+                    hint={
+                      changeCount ? t('changeCount', changeCount) : undefined
+                    }
                   >
                     <Fields fields={planned} />
                     <Button
@@ -930,7 +934,7 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
             </Box>
           )}
         </DialogContent>
-        {preview && !busy && (
+        {preview && !busy && probes.length > 0 && (
           <Box
             role="status"
             sx={{
@@ -939,14 +943,9 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
               px: 3,
               flexWrap: 'wrap',
               columnGap: 2,
-              pt: probes.length || !targets.length ? 1 : 0,
+              pt: 1,
             }}
           >
-            {!targets.length && (
-              <Typography variant="caption" color="text.secondary">
-                {t('unsupported')}
-              </Typography>
-            )}
             {probes.map((code, i) => {
               const key = providerFor(targets[i])
               if (!key) return null
@@ -976,18 +975,15 @@ export function DnsPrivacy({ openTun }: { openTun: () => void }) {
             '& .MuiButton-text': { color: 'text.primary' },
           }}
         >
-          <Typography
-            sx={{ mr: 'auto', width: { xs: '100%', sm: 'auto' } }}
-            variant="caption"
-            role="status"
-          >
-            {busy
-              ? t(busy === 'test' ? 'testing' : busy)
-              : preview &&
-                (summary.blocked
-                  ? t(summary.blocked)
-                  : !hasChanges && t('none'))}
-          </Typography>
+          {footerStatus && (
+            <Typography
+              sx={{ mr: 'auto', width: { xs: '100%', sm: 'auto' } }}
+              variant="caption"
+              role="status"
+            >
+              {footerStatus}
+            </Typography>
+          )}
           {preview && (
             <Button disabled={!!busy || !targets.length} onClick={test}>
               {t('test')}

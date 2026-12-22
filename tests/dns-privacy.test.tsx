@@ -339,6 +339,31 @@ test.each([
     expect(dialog.querySelector('[role="alert"]')?.textContent).toContain(
       '保存设置失败',
     )
+    vi.mocked(invoke).mockResolvedValueOnce({
+      ...tunPreview,
+      plan: {
+        ...tunPreview.plan,
+        fields: [
+          {
+            path: 'dns.enable',
+            before: true,
+            after: true,
+            status: 'safe',
+            reasons: [],
+          },
+        ],
+      },
+    })
+    await act(async () => button('重新检查').click())
+    expect(button('一键优化').disabled).toBe(true)
+    expect(button('测试连通性').disabled).toBe(true)
+    expect(dialog.querySelector('[role="status"]')).toBeNull()
+    expect(dialog.textContent).not.toContain('不支持测试')
+
+    expect(dialog.textContent).not.toContain('将修改 0 项')
+    await act(async () => button('对比配置').click())
+    expect(dialog.textContent).toContain('未变更（1）')
+    expect(dialog.textContent).not.toContain('暂无改动')
   } finally {
     await act(async () => root.unmount())
     host.remove()

@@ -15,7 +15,6 @@
     "again": "Check again",
     "checking": "Checking local settings…",
     "applying": "Saving and loading settings…",
-    "none": "No changes",
     "current": "Current profile",
     "candidate": "Could not verify whether the core loaded these settings",
     "presetSkipped": "Some custom settings were preserved",

@@ -413,7 +413,6 @@ export const translationKeys = [
   'settings.dnsPrivacy.again',
   'settings.dnsPrivacy.checking',
   'settings.dnsPrivacy.applying',
-  'settings.dnsPrivacy.none',
   'settings.dnsPrivacy.current',
   'settings.dnsPrivacy.candidate',
   'settings.dnsPrivacy.presetSkipped',
